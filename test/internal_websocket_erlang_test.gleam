@@ -160,3 +160,17 @@ fn refused(url: String) -> erlang.Error {
     )
   error
 }
+
+/// A wake ends a read that would otherwise wait out its timeout, and the read
+/// after it still gets the bytes. This is how a command reaches a shard
+/// waiting on a quiet socket.
+pub fn a_wake_ends_the_wait_and_loses_nothing_test() {
+  assert woken_then_read() == #(Error(Stalled), Ok(<<"hello">>))
+}
+
+type Trouble {
+  Stalled
+}
+
+@external(erlang, "glyde_wake_test_ffi", "woken_then_read")
+fn woken_then_read() -> #(Result(BitArray, Trouble), Result(BitArray, Trouble))

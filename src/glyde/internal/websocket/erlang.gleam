@@ -228,7 +228,8 @@ pub fn send_pong(
   send(socket, frame.SendPong, payload, mask)
 }
 
-/// Take the next message, waiting up to `timeout` milliseconds.
+/// Take the next message, waiting up to `timeout` milliseconds, or less if the
+/// process is woken (`glyde/internal/runtime`).
 ///
 /// The timeout bounds the call, not one read: the deadline is set here, so a
 /// peer sending bytes that never finish a message runs it out the same as
@@ -250,7 +251,7 @@ fn receive_by(socket: Socket, deadline: Int) -> Received {
       let socket = Socket(..socket, stream: read)
       // Zero left is still a read: it takes whatever already arrived and then
       // stalls, which is what a caller polling with `timeout: 0` asks for.
-      case ssl_recv(socket.ssl, left_of(deadline)) {
+      case ssl_recv_or_wake(socket.ssl, left_of(deadline)) {
         Ok(bytes) ->
           receive_by(
             Socket(..socket, stream: stream.feed(read, bytes)),
@@ -549,6 +550,12 @@ fn ssl_send(ssl: SslSocket, bytes: BitArray) -> Result(Nil, Trouble)
 
 @external(erlang, "glyde_websocket_ffi", "recv")
 fn ssl_recv(ssl: SslSocket, timeout: Int) -> Result(BitArray, Trouble)
+
+/// A `{glyde_wake}` in the mailbox ends the read as a timeout would, which is
+/// how a command reaches a shard waiting on a quiet socket. The handshake reads
+/// with `ssl_recv`, so a wake can never fail a dial.
+@external(erlang, "glyde_websocket_ffi", "recv_or_wake")
+fn ssl_recv_or_wake(ssl: SslSocket, timeout: Int) -> Result(BitArray, Trouble)
 
 @external(erlang, "glyde_term_ffi", "describe")
 fn describe(reason: Dynamic) -> String

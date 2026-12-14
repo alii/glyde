@@ -47,6 +47,7 @@ import glyde/channel
 import glyde/event
 import glyde/event/messages
 import glyde/gateway
+import glyde/gateway/command
 import glyde/id
 import glyde/intents.{type Intents}
 import glyde/interaction
@@ -369,6 +370,28 @@ pub fn api(bot: Bot) -> Api {
     bot.rest,
     bot.transport.request,
   )
+}
+
+/// Why `command` did not hand a command over.
+pub type CommandFailure {
+  /// No shard is running under the bot's name: the tree is not started, or is
+  /// restarting.
+  NotRunning
+}
+
+/// Send a gateway command from outside a handler: an HTTP endpoint, a timer,
+/// another actor. op 4, which joins and leaves voice, is the one a bot needs.
+///
+/// It goes out when the shard is live and has budget, and waits in the
+/// shard's own queue otherwise, so it survives a reconnect. A shard waiting on
+/// a quiet socket is woken for it rather than sending at the next heartbeat;
+/// a transport of your own is not, and sends at its next turn.
+pub fn command(
+  bot: Bot,
+  command: command.Command,
+) -> Result(Nil, CommandFailure) {
+  runtime.command(bot.names.shard, command)
+  |> result.replace_error(NotRunning)
 }
 
 fn tree(bot: Bot) -> supervisor.Builder {
