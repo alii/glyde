@@ -63,6 +63,7 @@ import glyde/token
 import glyde/transport
 import glyde/transport/erlang as erlang_transport
 import glyde/user
+import glyde/voice_state
 
 /// The Discord API version glyde speaks, for both the gateway and REST.
 pub const api_version: Int = version.number
@@ -266,6 +267,39 @@ pub fn on_thread_create(
   case event {
     event.ThreadCreate(channel: thread) -> {
       handler(api, thread)
+      Nil
+    }
+    _ -> Nil
+  }
+}
+
+/// Every VOICE_STATE_UPDATE: someone, the bot too, joined, left or changed
+/// how they are in a voice channel. Needs `GuildVoiceStates`.
+pub fn on_voice_state_update(
+  bot: Bot,
+  handler: fn(Api, voice_state.VoiceState) -> a,
+) -> Bot {
+  use api, event <- on_event(bot)
+  case event {
+    event.VoiceStateUpdate(state) -> {
+      handler(api, state)
+      Nil
+    }
+    _ -> Nil
+  }
+}
+
+/// Every VOICE_SERVER_UPDATE: the token and the voice server for the bot's
+/// own call in a guild, which a voice stack connects to. A `None` endpoint is
+/// a voice server gone away.
+pub fn on_voice_server_update(
+  bot: Bot,
+  handler: fn(Api, String, id.GuildId, Option(String)) -> a,
+) -> Bot {
+  use api, event <- on_event(bot)
+  case event {
+    event.VoiceServerUpdate(token:, guild_id:, endpoint:) -> {
+      handler(api, token, guild_id, endpoint)
       Nil
     }
     _ -> Nil

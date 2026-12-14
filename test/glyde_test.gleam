@@ -302,6 +302,74 @@ pub fn typed_handlers_get_their_own_dispatch_test() {
   })
 }
 
+/// What a voice stack needs from the main gateway to connect: the bot's
+/// session from its VOICE_STATE_UPDATE, and the server from
+/// VOICE_SERVER_UPDATE.
+pub fn voice_handlers_get_their_own_dispatch_test() {
+  let log = booklet.new([])
+  let inbox = process.new_subject()
+  let guild_json = json.string("1000000000000000005")
+  let state =
+    json.object([
+      #("guild_id", guild_json),
+      #("channel_id", json.string("1000000000000000002")),
+      #("user_id", json.string("1000000000000000003")),
+      #("session_id", json.string("voice-session")),
+      #("deaf", json.bool(False)),
+      #("mute", json.bool(False)),
+      #("self_deaf", json.bool(True)),
+      #("self_mute", json.bool(False)),
+      #("self_video", json.bool(False)),
+      #("suppress", json.bool(False)),
+      #("request_to_speak_timestamp", json.null()),
+    ])
+  let server =
+    json.object([
+      #("token", json.string("voice-token")),
+      #("guild_id", guild_json),
+      #("endpoint", json.string("c-lhr05-1.discord.media:443")),
+    ])
+  let session = [
+    [transport.Opened],
+    [transport.TextMessage(frames.hello(41_250))],
+    [transport.TextMessage(frames.ready(1, "voice", "gateway.discord.gg"))],
+    [transport.TextMessage(frames.dispatch("VOICE_STATE_UPDATE", 2, state))],
+    [transport.TextMessage(frames.dispatch("VOICE_SERVER_UPDATE", 3, server))],
+    [fatal()],
+  ]
+
+  let assert Ok(_) =
+    glyde.new(
+      token: frames.token,
+      intents: intents.new([intents.Guilds, intents.GuildVoiceStates]),
+    )
+    |> glyde.with_transport(
+      transport.Transport(..scripted(log, fn(_) { created() }), open: fn(url) {
+        did(log, Dialled(url))
+        socket(log, session)
+      }),
+    )
+    |> glyde.on_status(signal_halt(inbox))
+    |> glyde.on_voice_state_update(fn(_api, state) {
+      did(log, Saw("state " <> state.session_id))
+    })
+    |> glyde.on_voice_server_update(fn(_api, token, guild, endpoint) {
+      let endpoint = option.unwrap(endpoint, "gone")
+      did(log, Saw(token <> " " <> id.to_string(guild) <> " " <> endpoint))
+    })
+    |> glyde.on_event(fn(_api, _event) { process.send(inbox, Done) })
+    |> glyde.start
+
+  await(inbox, handlers: 3)
+
+  let steps = booklet.get(log)
+  assert list.contains(steps, Saw("state voice-session"))
+  assert list.contains(
+    steps,
+    Saw("voice-token 1000000000000000005 c-lhr05-1.discord.media:443"),
+  )
+}
+
 /// A 429 is the limiter's to deal with, not the handler's: `call` waits it out
 /// and sends again, and the handler only hears the answer that stuck.
 pub fn a_429_is_waited_out_and_retried_test() {
