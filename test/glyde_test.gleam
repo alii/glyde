@@ -6,12 +6,13 @@ import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/otp/static_supervisor as supervisor
 import gleeunit
 import glyde
 import glyde/embed
 import glyde/event
+import glyde/gateway/command
 import glyde/id
 import glyde/intents
 import glyde/internal/timing
@@ -153,6 +154,80 @@ pub fn api_calls_from_outside_a_handler_test() {
   assert list.contains(booklet.get(log), Posted(messages_path))
 }
 
+/// A gateway command from outside a handler goes out on the shard's socket,
+/// and a call to a bot that is not running says so rather than raising.
+pub fn commands_from_outside_a_handler_test() {
+  let log = booklet.new([])
+  let inbox = process.new_subject()
+  let sent = booklet.new(False)
+  let bot =
+    glyde.new(token: frames.token, intents: intents.new([intents.Guilds]))
+    |> glyde.with_transport(
+      transport.Transport(..scripted(log, fn(_) { created() }), open: fn(url) {
+        did(log, Dialled(url))
+        quiet(log, sent, inbox, [
+          [transport.Opened],
+          [transport.TextMessage(frames.hello(41_250))],
+          [
+            transport.TextMessage(frames.ready(1, "voice", "gateway.discord.gg")),
+          ],
+        ])
+      }),
+    )
+    |> glyde.on_status(signal_halt(inbox))
+    |> glyde.on_ready(fn(_api, _ready) { process.send(inbox, Done) })
+  let join =
+    command.UpdateVoiceState(
+      guild: id.from_string("1000000000000000005"),
+      channel: Some(channel()),
+      self_mute: False,
+      self_deaf: False,
+    )
+
+  assert glyde.command(bot, join) == Error(glyde.NotRunning)
+
+  let assert Ok(_) = glyde.start(bot)
+  // READY, then the write of op 4, then the halt that follows it.
+  await(inbox, handlers: 0)
+  assert glyde.command(bot, join) == Ok(Nil)
+  await(inbox, handlers: 1)
+
+  assert list.contains(booklet.get(log), Wrote(4))
+}
+
+/// `socket`, except that once its script runs out it stays silent until op 4
+/// has gone out, and only then ends the run.
+fn quiet(
+  log: Booklet(List(Step)),
+  sent: Booklet(Bool),
+  inbox: Subject(Signal),
+  remaining: List(List(transport.Event)),
+) -> transport.Socket {
+  transport.Socket(
+    send: fn(text) {
+      let op = opcode(text)
+      did(log, Wrote(op))
+      case op {
+        4 -> {
+          booklet.set(sent, True)
+          process.send(inbox, Done)
+        }
+        _ -> Nil
+      }
+      True
+    },
+    close: fn(_) { Nil },
+    drop: fn() { Nil },
+    turn: fn(_) {
+      case remaining, booklet.get(sent) {
+        [next, ..rest], _ -> #(quiet(log, sent, inbox, rest), next)
+        [], False -> #(quiet(log, sent, inbox, []), [])
+        [], True -> #(quiet(log, sent, inbox, []), [fatal()])
+      }
+    },
+  )
+}
+
 fn channel() -> id.ChannelId {
   id.from_string("1000000000000000002")
 }
@@ -225,6 +300,74 @@ pub fn typed_handlers_get_their_own_dispatch_test() {
       _ -> False
     }
   })
+}
+
+/// What a voice stack needs from the main gateway to connect: the bot's
+/// session from its VOICE_STATE_UPDATE, and the server from
+/// VOICE_SERVER_UPDATE.
+pub fn voice_handlers_get_their_own_dispatch_test() {
+  let log = booklet.new([])
+  let inbox = process.new_subject()
+  let guild_json = json.string("1000000000000000005")
+  let state =
+    json.object([
+      #("guild_id", guild_json),
+      #("channel_id", json.string("1000000000000000002")),
+      #("user_id", json.string("1000000000000000003")),
+      #("session_id", json.string("voice-session")),
+      #("deaf", json.bool(False)),
+      #("mute", json.bool(False)),
+      #("self_deaf", json.bool(True)),
+      #("self_mute", json.bool(False)),
+      #("self_video", json.bool(False)),
+      #("suppress", json.bool(False)),
+      #("request_to_speak_timestamp", json.null()),
+    ])
+  let server =
+    json.object([
+      #("token", json.string("voice-token")),
+      #("guild_id", guild_json),
+      #("endpoint", json.string("c-lhr05-1.discord.media:443")),
+    ])
+  let session = [
+    [transport.Opened],
+    [transport.TextMessage(frames.hello(41_250))],
+    [transport.TextMessage(frames.ready(1, "voice", "gateway.discord.gg"))],
+    [transport.TextMessage(frames.dispatch("VOICE_STATE_UPDATE", 2, state))],
+    [transport.TextMessage(frames.dispatch("VOICE_SERVER_UPDATE", 3, server))],
+    [fatal()],
+  ]
+
+  let assert Ok(_) =
+    glyde.new(
+      token: frames.token,
+      intents: intents.new([intents.Guilds, intents.GuildVoiceStates]),
+    )
+    |> glyde.with_transport(
+      transport.Transport(..scripted(log, fn(_) { created() }), open: fn(url) {
+        did(log, Dialled(url))
+        socket(log, session)
+      }),
+    )
+    |> glyde.on_status(signal_halt(inbox))
+    |> glyde.on_voice_state_update(fn(_api, state) {
+      did(log, Saw("state " <> state.session_id))
+    })
+    |> glyde.on_voice_server_update(fn(_api, token, guild, endpoint) {
+      let endpoint = option.unwrap(endpoint, "gone")
+      did(log, Saw(token <> " " <> id.to_string(guild) <> " " <> endpoint))
+    })
+    |> glyde.on_event(fn(_api, _event) { process.send(inbox, Done) })
+    |> glyde.start
+
+  await(inbox, handlers: 3)
+
+  let steps = booklet.get(log)
+  assert list.contains(steps, Saw("state voice-session"))
+  assert list.contains(
+    steps,
+    Saw("voice-token 1000000000000000005 c-lhr05-1.discord.media:443"),
+  )
 }
 
 /// A 429 is the limiter's to deal with, not the handler's: `call` waits it out

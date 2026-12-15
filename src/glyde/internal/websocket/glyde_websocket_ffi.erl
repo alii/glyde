@@ -9,7 +9,7 @@
 
 -module(glyde_websocket_ffi).
 
--export([connect/4, send/2, recv/2, close/1]).
+-export([connect/4, send/2, recv/2, recv_or_wake/2, wake/1, close/1]).
 
 %% The option list is built in Gleam, where each constructor is already the term
 %% ssl:connect wants.
@@ -47,6 +47,58 @@ recv(Socket, Timeout) ->
         Class:Reason:Stack ->
             {error, raised(Class, Reason, Stack)}
     end.
+
+%% `recv`, except that a `{glyde_wake}` in the mailbox ends the wait early, as
+%% if it had timed out. A passive read cannot be interrupted, so this one is
+%% active for exactly one message and passive again before it returns.
+%% With no time to wait there is nothing to interrupt, and a passive read is
+%% what takes the bytes that have already arrived.
+recv_or_wake(Socket, 0) ->
+    recv(Socket, 0);
+recv_or_wake(Socket, Timeout) ->
+    try ssl:setopts(Socket, [{active, once}]) of
+        ok ->
+            receive
+                {ssl, Socket, Data} ->
+                    {ok, Data};
+                {ssl_closed, Socket} ->
+                    {error, hangup};
+                {ssl_error, Socket, Reason} ->
+                    {error, trouble(Reason)};
+                {glyde_wake} ->
+                    passive(Socket)
+            after Timeout ->
+                passive(Socket)
+            end;
+        {error, Reason} ->
+            {error, trouble(Reason)}
+    catch
+        Class:Reason:Stack ->
+            {error, raised(Class, Reason, Stack)}
+    end.
+
+%% Data may have been delivered between the wake or the timeout and the socket
+%% going passive. It is the next read's, so it is handed over here rather than
+%% left for the actor to discard as a stray message.
+passive(Socket) ->
+    case ssl:setopts(Socket, [{active, false}]) of
+        ok ->
+            receive
+                {ssl, Socket, Data} -> {ok, Data};
+                {ssl_closed, Socket} -> {error, hangup};
+                {ssl_error, Socket, Reason} -> {error, trouble(Reason)}
+            after 0 ->
+                {error, stalled}
+            end;
+        {error, Reason} ->
+            {error, trouble(Reason)}
+    end.
+
+%% Sent by whoever hands the shard a command, so a read waiting on a quiet
+%% socket stops and the command goes out now rather than at the next heartbeat.
+wake(Pid) ->
+    Pid ! {glyde_wake},
+    nil.
 
 %% Nothing reads the answer, since the socket is going away whatever it says.
 %% It is here because a teardown raise would otherwise unwind through a Gleam

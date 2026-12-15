@@ -47,6 +47,7 @@ import glyde/channel
 import glyde/event
 import glyde/event/messages
 import glyde/gateway
+import glyde/gateway/command
 import glyde/id
 import glyde/intents.{type Intents}
 import glyde/interaction
@@ -62,6 +63,7 @@ import glyde/token
 import glyde/transport
 import glyde/transport/erlang as erlang_transport
 import glyde/user
+import glyde/voice_state
 
 /// The Discord API version glyde speaks, for both the gateway and REST.
 pub const api_version: Int = version.number
@@ -271,6 +273,39 @@ pub fn on_thread_create(
   }
 }
 
+/// Every VOICE_STATE_UPDATE: someone, the bot too, joined, left or changed
+/// how they are in a voice channel. Needs `GuildVoiceStates`.
+pub fn on_voice_state_update(
+  bot: Bot,
+  handler: fn(Api, voice_state.VoiceState) -> a,
+) -> Bot {
+  use api, event <- on_event(bot)
+  case event {
+    event.VoiceStateUpdate(state) -> {
+      handler(api, state)
+      Nil
+    }
+    _ -> Nil
+  }
+}
+
+/// Every VOICE_SERVER_UPDATE: the token and the voice server for the bot's
+/// own call in a guild, which a voice stack connects to. A `None` endpoint is
+/// a voice server gone away.
+pub fn on_voice_server_update(
+  bot: Bot,
+  handler: fn(Api, String, id.GuildId, Option(String)) -> a,
+) -> Bot {
+  use api, event <- on_event(bot)
+  case event {
+    event.VoiceServerUpdate(token:, guild_id:, endpoint:) -> {
+      handler(api, token, guild_id, endpoint)
+      Nil
+    }
+    _ -> Nil
+  }
+}
+
 /// READY, which carries the bot's own user and the guilds it is in. Sent again
 /// after every fresh identify, so this is not once per process.
 pub fn on_ready(bot: Bot, handler: fn(Api, Ready) -> a) -> Bot {
@@ -369,6 +404,28 @@ pub fn api(bot: Bot) -> Api {
     bot.rest,
     bot.transport.request,
   )
+}
+
+/// Why `command` did not hand a command over.
+pub type CommandFailure {
+  /// No shard is running under the bot's name: the tree is not started, or is
+  /// restarting.
+  NotRunning
+}
+
+/// Send a gateway command from outside a handler: an HTTP endpoint, a timer,
+/// another actor. op 4, which joins and leaves voice, is the one a bot needs.
+///
+/// It goes out when the shard is live and has budget, and waits in the
+/// shard's own queue otherwise, so it survives a reconnect. A shard waiting on
+/// a quiet socket is woken for it rather than sending at the next heartbeat;
+/// a transport of your own is not, and sends at its next turn.
+pub fn command(
+  bot: Bot,
+  command: command.Command,
+) -> Result(Nil, CommandFailure) {
+  runtime.command(bot.names.shard, command)
+  |> result.replace_error(NotRunning)
 }
 
 fn tree(bot: Bot) -> supervisor.Builder {

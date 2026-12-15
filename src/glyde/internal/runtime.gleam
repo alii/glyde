@@ -2,7 +2,9 @@
 //// state machine, and hands each decoded dispatch to the handler supervisor
 //// as its own process. Nothing in here is API.
 
-import gleam/erlang/process.{type Name, type Subject}
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
+import gleam/erlang/process.{type Name, type Pid, type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -11,17 +13,23 @@ import gleam/otp/factory_supervisor as factory
 import glyde/client
 import glyde/event.{type Event}
 import glyde/gateway
+import glyde/gateway/command
 import glyde/gateway/frame
 import glyde/status.{
   type Status, Connecting, Halted, Note, Reconnecting, Sent, Undecodable,
 }
 import glyde/transport.{type Transport}
 
-/// The one message the shard actor sends itself. Each one is one turn of the
-/// socket, so the loop is the actor mailbox and every branch tail-calls by
-/// posting the next Turn.
 pub type Message {
+  /// The one message the shard actor sends itself. Each one is one turn of the
+  /// socket, so the loop is the actor mailbox and every branch tail-calls by
+  /// posting the next Turn.
   Turn
+  /// A gateway command from outside the handlers, from `glyde.command`.
+  Command(command: command.Command)
+  /// A wake that came while no read was waiting. The read it was for has
+  /// already ended, so there is nothing to do.
+  Woken
 }
 
 /// A closure that runs every listener over one event. Built by `glyde.start`
@@ -76,6 +84,11 @@ pub fn start(
       self:,
     )
     |> actor.initialised
+    |> actor.selecting(
+      process.new_selector()
+      |> process.select(self)
+      |> process.select_record(atom.create("glyde_wake"), 0, woken),
+    )
     |> actor.returning(self)
     |> Ok
   })
@@ -88,7 +101,42 @@ pub fn start(
 /// asking for one, so it is a floor and not a schedule.
 const nothing_due: Int = 60_000
 
-fn handle(state: State, _message: Message) -> actor.Next(State, Message) {
+fn woken(_wake: Dynamic) -> Message {
+  Woken
+}
+
+/// Hand the shard a command and wake it. The command is queued before the
+/// wake is sent, so the read the wake ends is followed by the command and then
+/// the next turn.
+pub fn command(
+  name: Name(Message),
+  command: command.Command,
+) -> Result(Nil, Nil) {
+  case process.named(name) {
+    Error(Nil) -> Error(Nil)
+    Ok(pid) -> {
+      process.send(process.named_subject(name), Command(command))
+      wake(pid)
+      Ok(Nil)
+    }
+  }
+}
+
+@external(erlang, "glyde_websocket_ffi", "wake")
+fn wake(pid: Pid) -> Nil
+
+fn handle(state: State, message: Message) -> actor.Next(State, Message) {
+  case message {
+    Turn -> turn(state)
+    // The Turn already in the mailbox carries on the loop, so neither of these
+    // posts another.
+    Command(command:) ->
+      actor.continue(drive(state, client.command(_, command)))
+    Woken -> actor.continue(state)
+  }
+}
+
+fn turn(state: State) -> actor.Next(State, Message) {
   let state = case state.started {
     True -> state
     False -> State(..state, started: True) |> drive(client.start)
