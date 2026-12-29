@@ -119,7 +119,7 @@ pub fn decodes_a_slash_command_test() {
   let assert interaction.CommandData(id:, type_:, guild_id:, options:, ..) =
     invoked.data
   assert id.to_string(id) == "3"
-  assert type_ == application_command.ChatInput
+  assert type_ == Ok(application_command.ChatInput)
   assert option.map(guild_id, id.to_string) == Some("7")
   assert interaction.string_option(options, "animal") == Some("cat")
 }
@@ -131,7 +131,7 @@ pub fn command_data_defaults_to_chat_input_test() {
       interaction.data_decoder(interaction.ApplicationCommandInteraction),
     )
   let assert interaction.CommandData(type_:, resolved:, options:, ..) = data
-  assert type_ == application_command.ChatInput
+  assert type_ == Ok(application_command.ChatInput)
   assert options == []
   assert resolved == interaction.empty_resolved()
 }
@@ -144,7 +144,7 @@ pub fn component_data_distinguishes_by_type_not_emptiness_test() {
     )
   let assert interaction.ComponentData(custom_id:, submission:, ..) = button
   assert custom_id == "click_one"
-  assert submission == Some(interaction.ButtonPress)
+  assert submission == Ok(interaction.ButtonPress)
 
   let assert Ok(select) =
     json.parse(
@@ -152,7 +152,7 @@ pub fn component_data_distinguishes_by_type_not_emptiness_test() {
       interaction.data_decoder(interaction.MessageComponentInteraction),
     )
   let assert interaction.ComponentData(submission:, ..) = select
-  assert submission == Some(interaction.StringSelect(values: []))
+  assert submission == Ok(interaction.StringSelect(values: []))
 
   let assert Ok(chosen) =
     json.parse(
@@ -160,7 +160,7 @@ pub fn component_data_distinguishes_by_type_not_emptiness_test() {
       interaction.data_decoder(interaction.MessageComponentInteraction),
     )
   let assert interaction.ComponentData(submission:, ..) = chosen
-  assert submission == Some(interaction.StringSelect(values: ["a", "b"]))
+  assert submission == Ok(interaction.StringSelect(values: ["a", "b"]))
 }
 
 pub fn entity_select_submissions_carry_typed_ids_test() {
@@ -170,8 +170,7 @@ pub fn entity_select_submissions_carry_typed_ids_test() {
       interaction.data_decoder(interaction.MessageComponentInteraction),
     )
   let assert interaction.ComponentData(submission:, ..) = users
-  assert submission
-    == Some(interaction.UserSelect(users: [id.from_string("7")]))
+  assert submission == Ok(interaction.UserSelect(users: [id.from_string("7")]))
 
   let assert Ok(roles) =
     json.parse(
@@ -179,8 +178,7 @@ pub fn entity_select_submissions_carry_typed_ids_test() {
       interaction.data_decoder(interaction.MessageComponentInteraction),
     )
   let assert interaction.ComponentData(submission:, ..) = roles
-  assert submission
-    == Some(interaction.RoleSelect(roles: [id.from_string("8")]))
+  assert submission == Ok(interaction.RoleSelect(roles: [id.from_string("8")]))
 
   let assert Ok(channels) =
     json.parse(
@@ -189,7 +187,7 @@ pub fn entity_select_submissions_carry_typed_ids_test() {
     )
   let assert interaction.ComponentData(submission:, ..) = channels
   assert submission
-    == Some(interaction.ChannelSelect(channels: [id.from_string("9")]))
+    == Ok(interaction.ChannelSelect(channels: [id.from_string("9")]))
 }
 
 pub fn a_mentionable_select_splits_users_from_roles_test() {
@@ -203,7 +201,7 @@ pub fn a_mentionable_select_splits_users_from_roles_test() {
     )
   let assert interaction.ComponentData(submission:, ..) = picked
   assert submission
-    == Some(
+    == Ok(
       interaction.MentionableSelect(mentions: [
         interaction.MentionedUser(id.from_string("7")),
         interaction.MentionedRole(id.from_string("8")),
@@ -220,14 +218,14 @@ pub fn a_mentionable_only_in_members_is_a_user_test() {
     )
   let assert interaction.ComponentData(submission:, ..) = picked
   assert submission
-    == Some(
+    == Ok(
       interaction.MentionableSelect(mentions: [
         interaction.MentionedUser(id.from_string("7")),
       ]),
     )
 }
 
-pub fn an_unmodelled_component_submission_is_none_test() {
+pub fn an_unknown_component_submission_keeps_its_number_test() {
   let types = [42, 1, 4]
   list.each(types, fn(wire) {
     let assert Ok(future) =
@@ -239,7 +237,7 @@ pub fn an_unmodelled_component_submission_is_none_test() {
       )
     let assert interaction.ComponentData(custom_id:, submission:, ..) = future
     assert custom_id == "x"
-    assert submission == None
+    assert submission == Error(wire)
   })
 }
 
@@ -276,7 +274,7 @@ pub fn a_menu_item_press_decodes_test() {
       "{\"component_type\":26,\"id\":3,\"custom_id\":\"edit\"}",
       interaction.data_decoder(interaction.MessageComponentInteraction),
     )
-  assert submission == Some(interaction.MenuItemPress)
+  assert submission == Ok(interaction.MenuItemPress)
 }
 
 pub fn a_modal_response_is_type_nine_test() {
@@ -327,7 +325,7 @@ pub fn the_channel_field_is_a_partial_test() {
     )
   let assert Some(room) = invoked.channel
   assert id.to_string(room.id) == "8"
-  assert room.type_ == channel.GuildText
+  assert room.type_ == Ok(channel.GuildText)
   assert room.name == None
 }
 
@@ -409,7 +407,7 @@ pub fn an_explicit_null_takes_the_default_test() {
       interaction.data_decoder(interaction.ApplicationCommandInteraction),
     )
   let assert interaction.CommandData(type_:, resolved:, ..) = data
-  assert type_ == application_command.ChatInput
+  assert type_ == Ok(application_command.ChatInput)
   assert resolved == interaction.empty_resolved()
 }
 
@@ -437,13 +435,13 @@ pub fn resolved_channels_carry_the_users_permissions_test() {
     )
   let assert interaction.CommandData(resolved:, ..) = data
   let assert Ok(room) = dict.get(resolved.channels, id.from_string("8"))
-  assert room.type_ == channel.PublicThread
+  assert room.type_ == Ok(channel.PublicThread)
   assert room.name == Some("a thread")
   assert option.map(room.parent_id, id.to_string) == Some("7")
   let assert Some(granted) = room.permissions
   assert permissions.to_string(permissions.raw(granted)) == "2048"
   let assert Some(meta) = room.thread_metadata
-  assert meta.auto_archive_duration == channel.OneDay
+  assert meta.auto_archive_duration == Ok(channel.OneDay)
 }
 
 pub fn resolved_carries_messages_and_attachments_test() {
@@ -464,10 +462,10 @@ pub fn a_subcommand_has_no_value_test() {
     options(
       "[{\"name\":\"config\",\"type\":2,\"options\":[{\"name\":\"set\",\"type\":1,\"options\":[{\"name\":\"key\",\"type\":3,\"value\":\"colour\"}]}]}]",
     )
-  assert group.type_ == Some(application_command.SubCommandGroup)
+  assert group.type_ == Ok(application_command.SubCommandGroup)
   assert group.value == interaction.NoValue
   let assert [sub] = group.options
-  assert sub.type_ == Some(application_command.SubCommand)
+  assert sub.type_ == Ok(application_command.SubCommand)
   assert sub.value == interaction.NoValue
   let assert [leaf] = sub.options
   assert leaf.value == interaction.StringValue("colour")
@@ -520,7 +518,7 @@ pub fn snowflake_options_arrive_as_strings_test() {
 
 pub fn an_unmodelled_option_type_decodes_test() {
   let assert [odd] = options("[{\"name\":\"x\",\"type\":77,\"value\":\"v\"}]")
-  assert odd.type_ == None
+  assert odd.type_ == Error(77)
   assert odd.value == interaction.StringValue("v")
 }
 
@@ -652,15 +650,9 @@ pub fn the_no_owner_sentinel_is_decoded_away_test() {
       "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"version\":1,\"authorizing_integration_owners\":{\"0\":\"0\",\"1\":\"80351110224678912\"},\"data\":{\"id\":\"3\",\"name\":\"x\"}}",
     )
   let owners = invoked.authorizing_integration_owners
-  assert dict.get(
-      owners,
-      interaction.KnownIntegration(application_command.GuildInstall),
-    )
+  assert dict.get(owners, Ok(application_command.GuildInstall))
     == Ok(interaction.NoOwner)
-  assert dict.get(
-      owners,
-      interaction.KnownIntegration(application_command.UserInstall),
-    )
+  assert dict.get(owners, Ok(application_command.UserInstall))
     == Ok(interaction.OwnedBy("80351110224678912"))
 
   assert interaction.authorizing_guild_id(invoked) == None
@@ -685,10 +677,8 @@ pub fn an_unparseable_integration_key_does_not_fail_the_decode_test() {
     )
   let owners = invoked.authorizing_integration_owners
   assert dict.size(owners) == 2
-  assert dict.get(owners, interaction.UnparsedIntegrationKey("nope"))
-    == Ok(interaction.OwnedBy("9"))
-  assert dict.get(owners, interaction.UnparsedIntegrationKey("nah"))
-    == Ok(interaction.OwnedBy("8"))
+  assert dict.get(owners, Error("nope")) == Ok(interaction.OwnedBy("9"))
+  assert dict.get(owners, Error("nah")) == Ok(interaction.OwnedBy("8"))
 }
 
 pub fn context_is_optional_test() {
@@ -696,7 +686,7 @@ pub fn context_is_optional_test() {
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"version\":1,\"context\":0,\"data\":{\"id\":\"3\",\"name\":\"x\"}}",
     )
-  assert in_guild.context == Some(application_command.GuildContext)
+  assert in_guild.context == Some(Ok(application_command.GuildContext))
 
   let assert Ok(unstated) =
     parse(
@@ -715,10 +705,10 @@ pub fn interaction_type_round_trips_test() {
   ]
   list.each(cases, fn(pair) {
     let #(wire, variant) = pair
-    assert interaction.interaction_type_from_int(wire) == Some(variant)
+    assert interaction.interaction_type_from_int(wire) == Ok(variant)
     assert interaction.interaction_type_to_int(variant) == wire
   })
-  assert interaction.interaction_type_from_int(6) == None
+  assert interaction.interaction_type_from_int(6) == Error(6)
 }
 
 pub fn callback_type_round_trips_over_its_holes_test() {
@@ -735,11 +725,11 @@ pub fn callback_type_round_trips_over_its_holes_test() {
   ]
   list.each(cases, fn(pair) {
     let #(wire, variant) = pair
-    assert interaction.callback_type_from_int(wire) == Some(variant)
+    assert interaction.callback_type_from_int(wire) == Ok(variant)
     assert interaction.callback_type_to_int(variant) == wire
   })
   list.each([0, 2, 3, 11, 13], fn(hole) {
-    assert interaction.callback_type_from_int(hole) == None
+    assert interaction.callback_type_from_int(hole) == Error(hole)
   })
 }
 
@@ -760,34 +750,39 @@ pub fn decodes_a_callback_response_test() {
       "{\"interaction\":{\"id\":\"1\",\"type\":2,\"response_message_id\":\"6\",\"response_message_loading\":false,\"response_message_ephemeral\":false},\"resource\":{\"type\":4,\"message\":{\"id\":\"6\",\"channel_id\":\"8\",\"author\":{\"id\":\"5\"},\"content\":\"done\",\"timestamp\":\"2021-01-01T00:00:00+00:00\",\"type\":0}}}",
       interaction.callback_response_decoder(),
     )
-  assert answered.interaction.type_ == interaction.ApplicationCommandInteraction
+  assert answered.interaction.type_
+    == Ok(interaction.ApplicationCommandInteraction)
   assert option.map(answered.interaction.response_message_id, id.to_string)
     == Some("6")
   let assert Some(resource) = answered.resource
-  assert resource.type_ == interaction.ChannelMessageWithSourceCallback
+  assert resource.type_ == Ok(interaction.ChannelMessageWithSourceCallback)
   let assert Some(posted) = resource.message
   assert posted.content == "done"
 }
 
-pub fn unmodelled_callback_types_fail_test() {
-  let assert Error(_) =
+pub fn unknown_callback_types_are_kept_test() {
+  let assert Ok(odd_interaction) =
     json.parse(
       "{\"interaction\":{\"id\":\"1\",\"type\":99}}",
       interaction.callback_response_decoder(),
     )
-  let assert Error(_) =
+  let assert Ok(odd_resource) =
     json.parse(
       "{\"interaction\":{\"id\":\"1\",\"type\":2},\"resource\":{\"type\":99}}",
       interaction.callback_response_decoder(),
     )
+  assert odd_interaction.interaction.type_ == Error(99)
+  let assert Some(resource) = odd_resource.resource
+  assert resource.type_ == Error(99)
 }
 
-pub fn unmodelled_resolved_channel_type_fails_test() {
-  let assert Error(_) =
+pub fn unknown_resolved_channel_type_is_kept_test() {
+  let assert Ok(room) =
     json.parse(
       "{\"id\":\"8\",\"type\":99}",
       interaction.resolved_channel_decoder(),
     )
+  assert room.type_ == Error(99)
 }
 
 pub fn a_deferred_callback_response_has_no_resource_test() {
@@ -849,24 +844,29 @@ pub fn a_non_snowflake_id_fails_the_decode_test() {
     )
 }
 
-pub fn unmodelled_enum_handling_test() {
+pub fn unknown_numbers_never_fail_an_interaction_test() {
   let assert Ok(invoked) =
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"version\":1,\"context\":77,\"data\":{\"id\":\"3\",\"name\":\"x\",\"options\":[{\"name\":\"o\",\"type\":88,\"value\":\"v\"}]}}",
     )
-  assert invoked.context == None
+  assert invoked.context == Some(Error(77))
   let assert interaction.CommandData(options:, ..) = invoked.data
   let assert [odd] = options
-  assert odd.type_ == None
+  assert odd.type_ == Error(88)
 
-  let assert Error(_) =
+  let assert Ok(elsewhere) =
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"version\":1,\"channel\":{\"id\":\"8\",\"type\":98},\"data\":{\"id\":\"3\",\"name\":\"x\"}}",
     )
-  let assert Error(_) =
+  let assert Some(channel) = elsewhere.channel
+  assert channel.type_ == Error(98)
+
+  let assert Ok(command) =
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"version\":1,\"data\":{\"id\":\"3\",\"name\":\"x\",\"type\":9}}",
     )
+  let assert interaction.CommandData(type_:, ..) = command.data
+  assert type_ == Error(9)
 }
 
 pub fn a_component_interaction_carries_its_message_test() {
@@ -1381,4 +1381,12 @@ pub fn from_draft_drops_the_channel_only_keys_test() {
       tts: True,
       allowed_mentions: Some(mentions.none),
     )
+}
+
+pub fn an_unknown_interaction_type_says_which_number_it_was_test() {
+  let assert Error(json.UnableToDecode([problem])) =
+    parse(
+      "{\"id\":\"1\",\"application_id\":\"2\",\"type\":99,\"token\":\"t\",\"version\":1}",
+    )
+  assert problem.expected == "InteractionType, not 99"
 }

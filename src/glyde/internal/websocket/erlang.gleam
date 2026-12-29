@@ -261,7 +261,10 @@ fn target_of(url: String) -> Result(Target, Error) {
         !ascii(host),
         Error(BadUrl(url:, problem: NonAsciiHost)),
       )
-      let port = option.unwrap(parsed.port, 443)
+      let port = case parsed.port {
+        option.Some(port) -> port
+        option.None -> 443
+      }
       let path = case parsed.path {
         "" -> "/"
         path -> path

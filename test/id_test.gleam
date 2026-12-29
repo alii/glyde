@@ -125,16 +125,6 @@ pub fn created_at_ms_test() {
     == Error(Nil)
 }
 
-pub fn created_at_ms_or_falls_back_test() {
-  let real: id.MessageId = id.from_string("175928847299117063")
-  assert id.created_at_ms_or(real, default: 0) == 1_462_015_105_796
-
-  let odd: id.MessageId = id.from_string("not-a-snowflake")
-  assert id.created_at_ms_or(odd, default: id.discord_epoch_ms)
-    == id.discord_epoch_ms
-  assert id.created_at_ms_or(odd, default: 0) == 0
-}
-
 pub fn created_at_matches_compare_test() {
   let older: id.MessageId = id.from_string("175928847299117063")
   let newer: id.MessageId = id.from_string("1234567890123456789")

@@ -23,14 +23,8 @@ fn dial(url: String) -> Socket {
 fn over(socket: websocket.Socket) -> Socket {
   transport.Socket(
     send: fn(text) { websocket.live(websocket.send_text(socket, text)) },
-    close: fn(code) {
-      let _ = websocket.close(socket, code, "")
-      Nil
-    },
-    drop: fn() {
-      let _ = websocket.drop(socket)
-      Nil
-    },
+    close: fn(code) { websocket.hang_up(socket, code, "") },
+    drop: fn() { websocket.cut(socket) },
     turn: fn(in_ms) {
       case websocket.finished(socket) {
         True -> {

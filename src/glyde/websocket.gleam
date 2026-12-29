@@ -73,22 +73,36 @@ pub fn close(
   code: sendcode.SendCode,
   reason: String,
 ) -> Socket {
+  hang_up(socket, code, reason)
+  hung_up(socket)
+}
+
+@internal
+pub fn hang_up(socket: Socket, code: sendcode.SendCode, reason: String) -> Nil {
   case socket {
-    Dialled(live) | Reading(live) -> {
+    Dialled(live) | Reading(live) ->
       erlang.close(live, sendcode.to_int(code), reason, mask())
-      EndingClean
-    }
+    EndingClean | EndingFailed(..) | EndingRefused(..) | Done -> Nil
+  }
+}
+
+fn hung_up(socket: Socket) -> Socket {
+  case socket {
+    Dialled(..) | Reading(..) -> EndingClean
     EndingClean | EndingFailed(..) | EndingRefused(..) | Done -> socket
   }
 }
 
 pub fn drop(socket: Socket) -> Socket {
+  cut(socket)
+  hung_up(socket)
+}
+
+@internal
+pub fn cut(socket: Socket) -> Nil {
   case socket {
-    Dialled(live) | Reading(live) -> {
-      erlang.drop(live)
-      EndingClean
-    }
-    EndingClean | EndingFailed(..) | EndingRefused(..) | Done -> socket
+    Dialled(live) | Reading(live) -> erlang.drop(live)
+    EndingClean | EndingFailed(..) | EndingRefused(..) | Done -> Nil
   }
 }
 

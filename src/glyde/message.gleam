@@ -43,7 +43,7 @@ pub type Message {
     nonce: Option(Nonce),
     pinned: Bool,
     webhook_id: Option(id.WebhookId),
-    type_: MessageType,
+    type_: Result(MessageType, Int),
     application_id: Option(id.ApplicationId),
     flags: MessageFlags,
     message_reference: Option(MessageReference),
@@ -69,13 +69,17 @@ pub type ChannelMention {
   ChannelMention(
     id: id.ChannelId,
     guild_id: id.GuildId,
-    type_: channel.ChannelType,
+    type_: Result(channel.ChannelType, Int),
     name: String,
   )
 }
 
 pub type StickerItem {
-  StickerItem(id: id.StickerId, name: String, format_type: StickerFormat)
+  StickerItem(
+    id: id.StickerId,
+    name: String,
+    format_type: Result(StickerFormat, Int),
+  )
 }
 
 pub type StickerFormat {
@@ -107,7 +111,7 @@ pub type ReactionType {
 
 pub type MessageReference {
   MessageReference(
-    type_: MessageReferenceType,
+    type_: Result(MessageReferenceType, Int),
     message_id: Option(id.MessageId),
     channel_id: Option(id.ChannelId),
     guild_id: Option(id.GuildId),
@@ -159,46 +163,46 @@ pub type MessageType {
   PollResult
 }
 
-pub fn message_type_from_int(value: Int) -> Option(MessageType) {
+pub fn message_type_from_int(value: Int) -> Result(MessageType, Int) {
   case value {
-    0 -> Some(DefaultMessage)
-    1 -> Some(RecipientAdd)
-    2 -> Some(RecipientRemove)
-    3 -> Some(Call)
-    4 -> Some(ChannelNameChange)
-    5 -> Some(ChannelIconChange)
-    6 -> Some(ChannelPinnedMessage)
-    7 -> Some(UserJoin)
-    8 -> Some(GuildBoost)
-    9 -> Some(GuildBoostTier1)
-    10 -> Some(GuildBoostTier2)
-    11 -> Some(GuildBoostTier3)
-    12 -> Some(ChannelFollowAdd)
-    14 -> Some(GuildDiscoveryDisqualified)
-    15 -> Some(GuildDiscoveryRequalified)
-    16 -> Some(GuildDiscoveryGracePeriodInitialWarning)
-    17 -> Some(GuildDiscoveryGracePeriodFinalWarning)
-    18 -> Some(ThreadCreated)
-    19 -> Some(ReplyMessage)
-    20 -> Some(ChatInputCommand)
-    21 -> Some(ThreadStarterMessage)
-    22 -> Some(GuildInviteReminder)
-    23 -> Some(ContextMenuCommand)
-    24 -> Some(AutoModerationAction)
-    25 -> Some(RoleSubscriptionPurchase)
-    26 -> Some(InteractionPremiumUpsell)
-    27 -> Some(StageStart)
-    28 -> Some(StageEnd)
-    29 -> Some(StageSpeaker)
-    31 -> Some(StageTopic)
-    32 -> Some(GuildApplicationPremiumSubscription)
-    36 -> Some(GuildIncidentAlertModeEnabled)
-    37 -> Some(GuildIncidentAlertModeDisabled)
-    38 -> Some(GuildIncidentReportRaid)
-    39 -> Some(GuildIncidentReportFalseAlarm)
-    44 -> Some(PurchaseNotification)
-    46 -> Some(PollResult)
-    _ -> None
+    0 -> Ok(DefaultMessage)
+    1 -> Ok(RecipientAdd)
+    2 -> Ok(RecipientRemove)
+    3 -> Ok(Call)
+    4 -> Ok(ChannelNameChange)
+    5 -> Ok(ChannelIconChange)
+    6 -> Ok(ChannelPinnedMessage)
+    7 -> Ok(UserJoin)
+    8 -> Ok(GuildBoost)
+    9 -> Ok(GuildBoostTier1)
+    10 -> Ok(GuildBoostTier2)
+    11 -> Ok(GuildBoostTier3)
+    12 -> Ok(ChannelFollowAdd)
+    14 -> Ok(GuildDiscoveryDisqualified)
+    15 -> Ok(GuildDiscoveryRequalified)
+    16 -> Ok(GuildDiscoveryGracePeriodInitialWarning)
+    17 -> Ok(GuildDiscoveryGracePeriodFinalWarning)
+    18 -> Ok(ThreadCreated)
+    19 -> Ok(ReplyMessage)
+    20 -> Ok(ChatInputCommand)
+    21 -> Ok(ThreadStarterMessage)
+    22 -> Ok(GuildInviteReminder)
+    23 -> Ok(ContextMenuCommand)
+    24 -> Ok(AutoModerationAction)
+    25 -> Ok(RoleSubscriptionPurchase)
+    26 -> Ok(InteractionPremiumUpsell)
+    27 -> Ok(StageStart)
+    28 -> Ok(StageEnd)
+    29 -> Ok(StageSpeaker)
+    31 -> Ok(StageTopic)
+    32 -> Ok(GuildApplicationPremiumSubscription)
+    36 -> Ok(GuildIncidentAlertModeEnabled)
+    37 -> Ok(GuildIncidentAlertModeDisabled)
+    38 -> Ok(GuildIncidentReportRaid)
+    39 -> Ok(GuildIncidentReportFalseAlarm)
+    44 -> Ok(PurchaseNotification)
+    46 -> Ok(PollResult)
+    unknown -> Error(unknown)
   }
 }
 
@@ -244,8 +248,8 @@ pub fn message_type_to_int(value: MessageType) -> Int {
   }
 }
 
-pub fn message_type_decoder() -> Decoder(MessageType) {
-  wire.strict(message_type_from_int, DefaultMessage, "MessageType")
+pub fn message_type_decoder() -> Decoder(Result(MessageType, Int)) {
+  wire.integer() |> decode.map(message_type_from_int)
 }
 
 pub fn message_type_to_json(value: MessageType) -> Json {
@@ -296,11 +300,11 @@ pub fn is_deletable(value: MessageType) -> Bool {
 
 pub fn message_reference_type_from_int(
   value: Int,
-) -> Option(MessageReferenceType) {
+) -> Result(MessageReferenceType, Int) {
   case value {
-    0 -> Some(DefaultReference)
-    1 -> Some(ForwardReference)
-    _ -> None
+    0 -> Ok(DefaultReference)
+    1 -> Ok(ForwardReference)
+    unknown -> Error(unknown)
   }
 }
 
@@ -311,25 +315,23 @@ pub fn message_reference_type_to_int(value: MessageReferenceType) -> Int {
   }
 }
 
-pub fn message_reference_type_decoder() -> Decoder(MessageReferenceType) {
-  wire.strict(
-    message_reference_type_from_int,
-    DefaultReference,
-    "MessageReferenceType",
-  )
+pub fn message_reference_type_decoder() -> Decoder(
+  Result(MessageReferenceType, Int),
+) {
+  wire.integer() |> decode.map(message_reference_type_from_int)
 }
 
 pub fn message_reference_type_to_json(value: MessageReferenceType) -> Json {
   json.int(message_reference_type_to_int(value))
 }
 
-pub fn sticker_format_from_int(value: Int) -> Option(StickerFormat) {
+pub fn sticker_format_from_int(value: Int) -> Result(StickerFormat, Int) {
   case value {
-    1 -> Some(PngSticker)
-    2 -> Some(ApngSticker)
-    3 -> Some(LottieSticker)
-    4 -> Some(GifSticker)
-    _ -> None
+    1 -> Ok(PngSticker)
+    2 -> Ok(ApngSticker)
+    3 -> Ok(LottieSticker)
+    4 -> Ok(GifSticker)
+    unknown -> Error(unknown)
   }
 }
 
@@ -342,11 +344,11 @@ pub fn sticker_format_to_int(value: StickerFormat) -> Int {
   }
 }
 
-pub fn reaction_type_from_int(value: Int) -> Option(ReactionType) {
+pub fn reaction_type_from_int(value: Int) -> Result(ReactionType, Int) {
   case value {
-    0 -> Some(NormalReaction)
-    1 -> Some(BurstReaction)
-    _ -> None
+    0 -> Ok(NormalReaction)
+    1 -> Ok(BurstReaction)
+    unknown -> Error(unknown)
   }
 }
 
@@ -357,8 +359,8 @@ pub fn reaction_type_to_int(value: ReactionType) -> Int {
   }
 }
 
-pub fn reaction_type_decoder() -> Decoder(ReactionType) {
-  wire.strict(reaction_type_from_int, NormalReaction, "ReactionType")
+pub fn reaction_type_decoder() -> Decoder(Result(ReactionType, Int)) {
+  wire.integer() |> decode.map(reaction_type_from_int)
 }
 
 pub type MessageFlags =
@@ -439,12 +441,7 @@ pub fn decoder() -> Decoder(Message) {
   use nonce <- wire.opt_field("nonce", nonce_decoder())
   use pinned <- wire.flag_field("pinned", False)
   use webhook_id <- wire.opt_field("webhook_id", id.decoder())
-  use type_ <- wire.type_field(
-    "type",
-    message_type_from_int,
-    DefaultMessage,
-    "MessageType",
-  )
+  use type_ <- wire.kind_field("type", message_type_from_int)
   use application_id <- wire.opt_field("application_id", id.decoder())
   use flags <- wire.enum_field("flags", flags.from_int)
   use message_reference <- wire.opt_field(
@@ -519,12 +516,7 @@ pub fn nonce_to_json(value: Nonce) -> Json {
 pub fn channel_mention_decoder() -> Decoder(ChannelMention) {
   use id <- decode.field("id", id.decoder())
   use guild_id <- decode.field("guild_id", id.decoder())
-  use type_ <- wire.type_field(
-    "type",
-    channel.channel_type_from_int,
-    channel.GuildText,
-    "ChannelType",
-  )
+  use type_ <- wire.kind_field("type", channel.channel_type_from_int)
   use name <- wire.string_field("name", "")
   decode.success(ChannelMention(id:, guild_id:, type_:, name:))
 }
@@ -532,12 +524,7 @@ pub fn channel_mention_decoder() -> Decoder(ChannelMention) {
 pub fn sticker_item_decoder() -> Decoder(StickerItem) {
   use id <- decode.field("id", id.decoder())
   use name <- wire.string_field("name", "")
-  use format_type <- wire.type_field(
-    "format_type",
-    sticker_format_from_int,
-    PngSticker,
-    "StickerFormat",
-  )
+  use format_type <- wire.kind_field("format_type", sticker_format_from_int)
   decode.success(StickerItem(id:, name:, format_type:))
 }
 
@@ -569,11 +556,10 @@ pub fn reaction_count_details_decoder() -> Decoder(ReactionCountDetails) {
 }
 
 pub fn message_reference_decoder() -> Decoder(MessageReference) {
-  use type_ <- wire.type_or(
+  use type_ <- wire.kind_or(
     "type",
     message_reference_type_from_int,
     DefaultReference,
-    "MessageReferenceType",
   )
   use message_id <- wire.opt_field("message_id", id.decoder())
   use channel_id <- wire.opt_field("channel_id", id.decoder())
@@ -1084,8 +1070,11 @@ pub fn delete_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
 ) -> Call(Nil) {
-  rest.delete(message_at(channel, message), rest.NoContent(Nil))
-  |> rest.age_bucket(id.created_at_ms_or(message, default: id.discord_epoch_ms))
+  let call = rest.delete(message_at(channel, message), rest.NoContent(Nil))
+  case id.created_at_ms(message) {
+    Ok(created_at_ms) -> rest.age_bucket(call, created_at_ms)
+    Error(Nil) -> rest.age_bucket(call, id.discord_epoch_ms)
+  }
 }
 
 pub fn bulk_delete(

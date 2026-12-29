@@ -178,10 +178,7 @@ fn hello_decoder() -> Decoder(Int) {
 }
 
 fn resumable(data: Dynamic) -> Bool {
-  case decode.run(data, decode.bool) {
-    Ok(resumable) -> resumable
-    Error(_) -> False
-  }
+  data == dynamic.bool(True)
 }
 
 pub fn resume(

@@ -1,5 +1,7 @@
 import gleam/dict.{type Dict}
-import gleam/erlang/process.{type Monitor, type Name, type Pid, type Subject}
+import gleam/erlang/process.{
+  type Monitor, type Name, type Pid, type Subject, type Timer,
+}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -18,6 +20,10 @@ pub type Verdict {
   Refused(Refusal)
 }
 
+type Wake {
+  Wake(at: Int, timer: Timer)
+}
+
 type State {
   State(
     limiter: Limiter,
@@ -25,7 +31,7 @@ type State {
     waiting: Dict(Ticket, Subject(Verdict)),
     inflight: Dict(Pid, Ticket),
     monitors: Dict(Ticket, Monitor),
-    wake_at: Option(Int),
+    wake: Option(Wake),
     now: fn() -> Int,
     self: Subject(Message),
     report: fn(limiter.Notice) -> Nil,
@@ -48,7 +54,7 @@ pub fn start(
       waiting: dict.new(),
       inflight: dict.new(),
       monitors: dict.new(),
-      wake_at: None,
+      wake: None,
       now:,
       self:,
       report:,
@@ -95,7 +101,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         Error(Nil) -> actor.continue(state)
       }
     CallerDown(_) -> actor.continue(state)
-    Tick -> feed(State(..state, wake_at: None), limiter.Tick)
+    Tick -> feed(State(..state, wake: None), limiter.Tick)
   }
 }
 
@@ -128,12 +134,14 @@ fn apply(state: State, output: limiter.Output) -> State {
     }
     limiter.Wake(in_ms) -> {
       let due = state.now() + in_ms
-      case state.wake_at {
-        Some(at) if at <= due -> state
-        _ -> {
-          let _ = process.send_after(state.self, in_ms, Tick)
-          State(..state, wake_at: Some(due))
-        }
+      case state.wake {
+        None -> wake(state, due, in_ms)
+        Some(Wake(at:, ..)) if at <= due -> state
+        Some(Wake(timer:, ..)) ->
+          case process.cancel_timer(timer) {
+            process.TimerNotFound -> state
+            process.Cancelled(..) -> wake(state, due, in_ms)
+          }
       }
     }
     limiter.Note(notice) -> {
@@ -141,6 +149,11 @@ fn apply(state: State, output: limiter.Output) -> State {
       state
     }
   }
+}
+
+fn wake(state: State, at: Int, in_ms: Int) -> State {
+  let timer = process.send_after(state.self, in_ms, Tick)
+  State(..state, wake: Some(Wake(at:, timer:)))
 }
 
 fn answer(state: State, ticket: Ticket, verdict: Verdict) -> State {

@@ -17,7 +17,7 @@ pub type ReactionAdd {
     message_author_id: Option(id.UserId),
     burst: Bool,
     burst_colors: List(String),
-    type_: ReactionType,
+    type_: Result(ReactionType, Int),
   )
 }
 
@@ -29,7 +29,7 @@ pub type ReactionRemove {
     guild_id: Option(id.GuildId),
     emoji: emoji.Emoji,
     burst: Bool,
-    type_: ReactionType,
+    type_: Result(ReactionType, Int),
   )
 }
 
@@ -141,13 +141,12 @@ pub fn reaction_remove_emoji_decoder(
 }
 
 fn reaction_type_field(
-  next: fn(ReactionType) -> Decoder(final),
+  next: fn(Result(ReactionType, Int)) -> Decoder(final),
 ) -> Decoder(final) {
-  wire.type_or(
+  wire.kind_or(
     "type",
     message.reaction_type_from_int,
     message.NormalReaction,
-    "ReactionType",
     next,
   )
 }

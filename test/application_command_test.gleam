@@ -41,11 +41,11 @@ pub fn command_type_round_trips_test() {
       #(4, command.PrimaryEntryPoint),
     ],
     fn(row) {
-      assert command.command_type_from_int(row.0) == Some(row.1)
+      assert command.command_type_from_int(row.0) == Ok(row.1)
       assert command.command_type_to_int(row.1) == row.0
     },
   )
-  assert command.command_type_from_int(99) == None
+  assert command.command_type_from_int(99) == Error(99)
 }
 
 pub fn option_type_round_trips_every_value_test() {
@@ -64,11 +64,11 @@ pub fn option_type_round_trips_every_value_test() {
       #(11, command.AttachmentOption),
     ],
     fn(row) {
-      assert command.option_type_from_int(row.0) == Some(row.1)
+      assert command.option_type_from_int(row.0) == Ok(row.1)
       assert command.option_type_to_int(row.1) == row.0
     },
   )
-  assert command.option_type_from_int(12) == None
+  assert command.option_type_from_int(12) == Error(12)
 }
 
 pub fn context_and_integration_types_round_trip_test() {
@@ -79,16 +79,16 @@ pub fn context_and_integration_types_round_trip_test() {
       #(2, command.PrivateChannelContext),
     ],
     fn(row) {
-      assert command.context_type_from_int(row.0) == Some(row.1)
+      assert command.context_type_from_int(row.0) == Ok(row.1)
       assert command.context_type_to_int(row.1) == row.0
     },
   )
-  assert command.context_type_from_int(7) == None
+  assert command.context_type_from_int(7) == Error(7)
   list.each([#(0, command.GuildInstall), #(1, command.UserInstall)], fn(row) {
-    assert command.integration_type_from_int(row.0) == Some(row.1)
+    assert command.integration_type_from_int(row.0) == Ok(row.1)
     assert command.integration_type_to_int(row.1) == row.0
   })
-  assert command.integration_type_from_int(7) == None
+  assert command.integration_type_from_int(7) == Error(7)
 }
 
 pub fn an_absent_type_means_chat_input_test() {
@@ -96,7 +96,7 @@ pub fn an_absent_type_means_chat_input_test() {
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"name\":\"blep\",\"description\":\"send a bleep\",\"version\":\"3\"}",
     )
-  assert found.type_ == command.ChatInput
+  assert found.type_ == Ok(command.ChatInput)
 }
 
 pub fn a_context_menu_command_has_an_empty_description_test() {
@@ -104,15 +104,16 @@ pub fn a_context_menu_command_has_an_empty_description_test() {
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"name\":\"High Five\",\"description\":\"\",\"version\":\"3\"}",
     )
-  assert found.type_ == command.UserCommand
+  assert found.type_ == Ok(command.UserCommand)
   assert found.description == ""
 }
 
-pub fn an_unmodelled_command_type_fails_test() {
-  let assert Error(_) =
+pub fn an_unknown_command_type_is_kept_test() {
+  let assert Ok(found) =
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"type\":99,\"name\":\"x\",\"description\":\"\",\"version\":\"3\"}",
     )
+  assert found.type_ == Error(99)
 }
 
 pub fn default_member_permissions_keeps_none_apart_from_zero_test() {
@@ -143,12 +144,13 @@ pub fn contexts_and_integration_types_decode_test() {
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"name\":\"n\",\"description\":\"d\",\"integration_types\":[0,1],\"contexts\":[0,1,2]}",
     )
-  assert found.integration_types == [command.GuildInstall, command.UserInstall]
+  assert found.integration_types
+    == [Ok(command.GuildInstall), Ok(command.UserInstall)]
   assert found.contexts
     == Some([
-      command.GuildContext,
-      command.BotDmContext,
-      command.PrivateChannelContext,
+      Ok(command.GuildContext),
+      Ok(command.BotDmContext),
+      Ok(command.PrivateChannelContext),
     ])
 
   let assert Ok(everywhere) =
@@ -181,15 +183,16 @@ pub fn options_nest_three_deep_test() {
   assert leaf.required == True
 }
 
-pub fn channel_types_on_an_option_filter_unmodelled_test() {
+pub fn channel_types_on_an_option_keep_unknown_numbers_test() {
   let assert Ok(found) =
     parse_option(
       "{\"type\":7,\"name\":\"where\",\"description\":\"d\",\"channel_types\":[0,2,99]}",
     )
   assert found.kind
     == command.ChannelKind(channel_types: [
-      channel.GuildText,
-      channel.GuildVoice,
+      Ok(channel.GuildText),
+      Ok(channel.GuildVoice),
+      Error(99),
     ])
 }
 
@@ -398,7 +401,7 @@ pub fn decodes_a_full_command_test() {
       "{\"id\":\"1234567890123456789\",\"type\":1,\"application_id\":\"9876543210987654321\",\"guild_id\":\"41771983423143937\",\"name\":\"permissions\",\"description\":\"Get or edit permissions\",\"options\":[{\"type\":2,\"name\":\"user\",\"description\":\"for a user\",\"options\":[{\"type\":1,\"name\":\"get\",\"description\":\"get\",\"options\":[{\"type\":6,\"name\":\"user\",\"description\":\"the user\",\"required\":true}]}]}],\"default_member_permissions\":\"8\",\"dm_permission\":false,\"nsfw\":false,\"integration_types\":[0],\"contexts\":[0],\"version\":\"1234567890123456790\"}",
     )
   assert id.to_string(found.id) == "1234567890123456789"
-  assert found.type_ == command.ChatInput
+  assert found.type_ == Ok(command.ChatInput)
   assert option.map(found.guild_id, id.to_string) == Some("41771983423143937")
   assert found.dm_permission == Some(False)
   assert found.nsfw == False

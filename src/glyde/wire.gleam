@@ -132,9 +132,16 @@ pub fn defaulted_field(
   decode.optional_field(
     name,
     default,
-    decode.optional(inner) |> decode.map(option.unwrap(_, default)),
+    decode.optional(inner) |> decode.map(null_as(_, default)),
     next,
   )
+}
+
+fn null_as(value: Option(a), default: a) -> a {
+  case value {
+    Some(value) -> value
+    None -> default
+  }
 }
 
 pub fn list_field(
@@ -147,41 +154,46 @@ pub fn list_field(
 
 pub fn known_field(
   name: String,
-  from_int: fn(Int) -> Option(a),
-  next: fn(Option(a)) -> Decoder(b),
+  from_int: fn(Int) -> Result(a, Int),
+  next: fn(Option(Result(a, Int))) -> Decoder(b),
 ) -> Decoder(b) {
-  defaulted_field(name, integer() |> decode.map(from_int), None, next)
+  opt_field(name, integer() |> decode.map(from_int), next)
 }
 
-pub fn type_field(
+pub fn kind_field(
   name: String,
-  from_int: fn(Int) -> Option(a),
-  zero: a,
-  expected: String,
-  next: fn(a) -> Decoder(b),
+  from_int: fn(Int) -> Result(a, Int),
+  next: fn(Result(a, Int)) -> Decoder(b),
 ) -> Decoder(b) {
-  decode.field(name, strict(from_int, zero, expected), next)
+  decode.field(name, integer() |> decode.map(from_int), next)
 }
 
-pub fn type_or(
+pub fn kind_or(
   name: String,
-  from_int: fn(Int) -> Option(a),
+  from_int: fn(Int) -> Result(a, Int),
   default: a,
-  expected: String,
-  next: fn(a) -> Decoder(b),
+  next: fn(Result(a, Int)) -> Decoder(b),
 ) -> Decoder(b) {
-  defaulted_field(name, strict(from_int, default, expected), default, next)
+  defaulted_field(name, integer() |> decode.map(from_int), Ok(default), next)
+}
+
+pub fn kind_json(value: Result(a, Int), to_int: fn(a) -> Int) -> Json {
+  case value {
+    Ok(known) -> json.int(to_int(known))
+    Error(unknown) -> json.int(unknown)
+  }
 }
 
 pub fn strict(
-  from_int: fn(Int) -> Option(a),
+  from_int: fn(Int) -> Result(a, Int),
   zero: a,
   expected: String,
 ) -> Decoder(a) {
   use value <- decode.then(integer())
   case from_int(value) {
-    Some(known) -> decode.success(known)
-    None -> decode.failure(zero, expected)
+    Ok(known) -> decode.success(known)
+    Error(unknown) ->
+      decode.failure(zero, expected <> ", not " <> int.to_string(unknown))
   }
 }
 

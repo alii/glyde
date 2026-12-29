@@ -141,6 +141,23 @@ A status reports why a connection dropped, when the next attempt is due, and
 when Discord is rate limiting you. `Halted` means the bot will not reconnect:
 a bad token, or an intent that is not enabled.
 
+## Values glyde doesn't know
+
+Discord adds new kinds of channels, messages and so on all the time. A kind
+glyde knows is `Ok`, and one it doesn't is `Error` with the number Discord sent:
+
+```gleam
+case message.type_ {
+  Ok(message.ReplyMessage) -> "a reply"
+  Ok(other) -> "type " <> int.to_string(message.message_type_to_int(other))
+  Error(number) -> "a new type, " <> int.to_string(number)
+}
+```
+
+A new kind of message still reaches `on_message`. A new kind of interaction
+doesn't reach your interaction handlers, because glyde can't tell how to read
+its data. It arrives in `on_event` as `Raw`, and `on_status` hears why.
+
 ## Calling the API
 
 Every handler is given an `api`. Pass it to any endpoint function:

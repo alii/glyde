@@ -147,14 +147,13 @@ pub type CodeClass {
   Transient
   BadRequest
   Moderation
-  UnknownClass
 }
 
-pub fn classify(code: ErrorCode) -> CodeClass {
+pub fn classify(code: ErrorCode) -> Result(CodeClass, ErrorCode) {
   case code.value {
-    10_012 | 40_001 | 50_014 | 50_025 | 530_007 -> TokenFatal
+    10_012 | 40_001 | 50_014 | 50_025 | 530_007 -> Ok(TokenFatal)
 
-    10_015 | 10_062 | 50_027 -> PathTokenDead
+    10_015 | 10_062 | 50_027 -> Ok(PathTokenDead)
 
     20_009
     | 20_012
@@ -168,7 +167,7 @@ pub fn classify(code: ErrorCode) -> CodeClass {
     | 50_026
     | 50_278
     | 50_600
-    | 60_003 -> Forbidden
+    | 60_003 -> Ok(Forbidden)
 
     10_003
     | 10_004
@@ -180,11 +179,12 @@ pub fn classify(code: ErrorCode) -> CodeClass {
     | 10_026
     | 40_043
     | 40_060
-    | 40_094 -> Gone
+    | 40_094 -> Ok(Gone)
 
-    20_016 | 20_022 | 20_028 | 20_029 | 30_046 | 40_062 -> ResourceRateLimited
+    20_016 | 20_022 | 20_028 | 20_029 | 30_046 | 40_062 ->
+      Ok(ResourceRateLimited)
 
-    40_004 | 40_006 | 110_000 | 130_000 | 530_006 -> Transient
+    40_004 | 40_006 | 110_000 | 130_000 | 530_006 -> Ok(Transient)
 
     40_005
     | 50_006
@@ -194,11 +194,11 @@ pub fn classify(code: ErrorCode) -> CodeClass {
     | 50_041
     | 50_045
     | 50_046
-    | 50_109 -> BadRequest
+    | 50_109 -> Ok(BadRequest)
 
-    90_001 | 200_000 | 200_001 | 240_000 -> Moderation
+    90_001 | 200_000 | 200_001 | 240_000 -> Ok(Moderation)
 
-    _ -> UnknownClass
+    _ -> Error(code)
   }
 }
 
@@ -235,18 +235,24 @@ pub type OAuthError {
   UnauthorizedClient
   UnsupportedGrantType
   InvalidScope
-  UnknownOAuthError(String)
 }
 
-fn oauth_error_from_string(value: String) -> OAuthError {
+fn oauth_error_from_string(value: String) -> Result(OAuthError, String) {
   case value {
-    "invalid_request" -> InvalidRequest
-    "invalid_client" -> InvalidClient
-    "invalid_grant" -> InvalidGrant
-    "unauthorized_client" -> UnauthorizedClient
-    "unsupported_grant_type" -> UnsupportedGrantType
-    "invalid_scope" -> InvalidScope
-    _ -> UnknownOAuthError(value)
+    "invalid_request" -> Ok(InvalidRequest)
+    "invalid_client" -> Ok(InvalidClient)
+    "invalid_grant" -> Ok(InvalidGrant)
+    "unauthorized_client" -> Ok(UnauthorizedClient)
+    "unsupported_grant_type" -> Ok(UnsupportedGrantType)
+    "invalid_scope" -> Ok(InvalidScope)
+    _ -> Error(value)
+  }
+}
+
+fn oauth_error_name(error: Result(OAuthError, String)) -> String {
+  case error {
+    Ok(known) -> oauth_error_to_string(known)
+    Error(unknown) -> unknown
   }
 }
 
@@ -258,7 +264,6 @@ pub fn oauth_error_to_string(error: OAuthError) -> String {
     UnauthorizedClient -> "unauthorized_client"
     UnsupportedGrantType -> "unsupported_grant_type"
     InvalidScope -> "invalid_scope"
-    UnknownOAuthError(other) -> other
   }
 }
 
@@ -273,9 +278,18 @@ pub type ApiError {
 
   RateLimited(status: Int, limit: RateLimit)
 
-  OAuth(status: Int, error: OAuthError, description: Option(String))
+  OAuth(
+    status: Int,
+    error: Result(OAuthError, String),
+    description: Option(String),
+  )
 
-  Opaque(status: Int, content_type: Option(String), body: String)
+  Opaque(
+    status: Int,
+    content_type: Option(String),
+    body: String,
+    error: json.DecodeError,
+  )
 
   NotText(status: Int, content_type: Option(String), bytes: Int)
 
@@ -301,13 +315,16 @@ pub fn describe(error: ApiError) -> String {
       }
     OAuth(status: _, error: name, description:) ->
       "OAuth refused: "
-      <> oauth_error_to_string(name)
+      <> oauth_error_name(name)
       <> case description {
         Some(said) -> ", " <> said
         None -> ""
       }
-    Opaque(status:, content_type: _, body: _) ->
-      "unreadable " <> int.to_string(status) <> " from Discord"
+    Opaque(status:, error: why, ..) ->
+      "unreadable "
+      <> int.to_string(status)
+      <> " from Discord: "
+      <> decode_error.describe_json(why)
     NotText(status:, content_type: _, bytes:) ->
       "a "
       <> int.to_string(status)
@@ -337,8 +354,13 @@ pub fn from_response(
   body body: String,
 ) -> ApiError {
   case json.parse(body, shape_decoder()) {
-    Error(_) ->
-      Opaque(status:, content_type: headers.header(sent, "content-type"), body:)
+    Error(error) ->
+      Opaque(
+        status:,
+        content_type: headers.header(sent, "content-type"),
+        body:,
+        error:,
+      )
 
     Ok(RateLimitShape(retry_after:, global:, code:)) ->
       RateLimited(
@@ -414,18 +436,19 @@ pub fn is_token_fatal(error: ApiError) -> Bool {
   case error {
     Discord(status:, code:, ..) ->
       case classify(code) {
-        TokenFatal -> True
-        PathTokenDead -> False
-        Forbidden
-        | Gone
-        | ResourceRateLimited
-        | Transient
-        | BadRequest
-        | Moderation
-        | UnknownClass -> status == 401 && code != general_error
+        Ok(TokenFatal) -> True
+        Ok(PathTokenDead) -> False
+        Ok(Forbidden)
+        | Ok(Gone)
+        | Ok(ResourceRateLimited)
+        | Ok(Transient)
+        | Ok(BadRequest)
+        | Ok(Moderation) -> status == 401
+        Error(unclassified) -> status == 401 && unclassified != general_error
       }
 
-    OAuth(error: InvalidClient, ..) | OAuth(error: InvalidGrant, ..) -> True
+    OAuth(error: Ok(InvalidClient), ..) | OAuth(error: Ok(InvalidGrant), ..) ->
+      True
     OAuth(..) -> False
 
     RateLimited(..) | Opaque(..) | NotText(..) | Malformed(_) -> False
@@ -434,20 +457,20 @@ pub fn is_token_fatal(error: ApiError) -> Bool {
 
 pub fn is_path_token_dead(error: ApiError) -> Bool {
   case error {
-    Discord(code:, ..) -> classify(code) == PathTokenDead
+    Discord(code:, ..) -> classify(code) == Ok(PathTokenDead)
     RateLimited(..) | OAuth(..) | Opaque(..) | NotText(..) | Malformed(_) ->
       False
   }
 }
 
 fn is_transient(code: ErrorCode) -> Bool {
-  classify(code) == Transient
+  classify(code) == Ok(Transient)
 }
 
 type Shape {
   RateLimitShape(retry_after: Float, global: Bool, code: Option(ErrorCode))
   DiscordShape(code: Int, message: String, fields: List(FieldError))
-  OAuthShape(error: OAuthError, description: Option(String))
+  OAuthShape(error: Result(OAuthError, String), description: Option(String))
 }
 
 fn shape_decoder() -> Decoder(Shape) {
@@ -495,15 +518,29 @@ type Node {
 
 fn walk(node: Dynamic, path: List(PathSegment)) -> List(FieldError) {
   case decode.run(node, node_decoder()) {
-    Ok(Leaf(code:, message:)) -> [FieldError(path:, code:, message:)]
-    Ok(Message(message)) -> [FieldError(path:, code: "", message:)]
-    Ok(Object(entries)) -> walk_object(entries, path)
-    Ok(Items(items)) ->
+    Ok(node) -> expand(node, path)
+    Error(errors) -> unreadable(errors, path)
+  }
+}
+
+fn unreadable(
+  errors: List(decode.DecodeError),
+  path: List(PathSegment),
+) -> List(FieldError) {
+  [FieldError(path:, code: "", message: decode_error.describe(errors))]
+}
+
+fn expand(node: Node, path: List(PathSegment)) -> List(FieldError) {
+  case node {
+    Leaf(code:, message:) -> [FieldError(path:, code:, message:)]
+    Message(message) -> [FieldError(path:, code: "", message:)]
+    Object(entries) -> walk_object(entries, path)
+    Items(items) ->
       list.index_map(items, fn(item, index) {
         walk(item, list.append(path, [Index(index)]))
       })
       |> list.flatten
-    Ok(Ignored) | Error(_) -> []
+    Ignored -> []
   }
 }
 
@@ -538,9 +575,10 @@ fn walk_object(
 }
 
 fn walk_group(group: Dynamic, path: List(PathSegment)) -> List(FieldError) {
-  case decode.run(group, decode.list(decode.dynamic)) {
-    Ok(items) -> list.flat_map(items, walk(_, path))
-    Error(_) -> walk(group, path)
+  case decode.run(group, node_decoder()) {
+    Ok(Items(items)) -> list.flat_map(items, walk(_, path))
+    Ok(node) -> expand(node, path)
+    Error(errors) -> unreadable(errors, path)
   }
 }
 
@@ -551,7 +589,7 @@ fn segment(key: String) -> PathSegment {
         True -> Index(index)
         False -> Key(key)
       }
-    _ -> Key(key)
+    Ok(..) | Error(Nil) -> Key(key)
   }
 }
 

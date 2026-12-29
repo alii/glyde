@@ -178,7 +178,7 @@ pub type SelectKind {
   RoleSelect(default_roles: List(id.RoleId))
   MentionableSelect(default_values: List(MentionableDefault))
   ChannelSelect(
-    channel_types: List(channel.ChannelType),
+    channel_types: List(Result(channel.ChannelType, Int)),
     default_channels: List(id.ChannelId),
   )
 }
@@ -383,33 +383,33 @@ fn row(reversed: List(RowChild)) -> Component {
   ActionRow(id: None, components: list.reverse(reversed))
 }
 
-pub fn component_type_from_int(value: Int) -> Option(ComponentType) {
+pub fn component_type_from_int(value: Int) -> Result(ComponentType, Int) {
   case value {
-    1 -> Some(ActionRowType)
-    2 -> Some(ButtonType)
-    3 -> Some(StringSelectType)
-    4 -> Some(TextInputType)
-    5 -> Some(UserSelectType)
-    6 -> Some(RoleSelectType)
-    7 -> Some(MentionableSelectType)
-    8 -> Some(ChannelSelectType)
-    9 -> Some(SectionType)
-    10 -> Some(TextDisplayType)
-    11 -> Some(ThumbnailType)
-    12 -> Some(MediaGalleryType)
-    13 -> Some(FileType)
-    14 -> Some(SeparatorType)
-    17 -> Some(ContainerType)
-    18 -> Some(LabelType)
-    19 -> Some(FileUploadType)
-    21 -> Some(RadioGroupType)
-    22 -> Some(CheckboxGroupType)
-    23 -> Some(CheckboxType)
-    24 -> Some(CollapsibleType)
-    25 -> Some(OverflowMenuType)
-    26 -> Some(MenuActionItemType)
-    28 -> Some(ColorPickerType)
-    _ -> None
+    1 -> Ok(ActionRowType)
+    2 -> Ok(ButtonType)
+    3 -> Ok(StringSelectType)
+    4 -> Ok(TextInputType)
+    5 -> Ok(UserSelectType)
+    6 -> Ok(RoleSelectType)
+    7 -> Ok(MentionableSelectType)
+    8 -> Ok(ChannelSelectType)
+    9 -> Ok(SectionType)
+    10 -> Ok(TextDisplayType)
+    11 -> Ok(ThumbnailType)
+    12 -> Ok(MediaGalleryType)
+    13 -> Ok(FileType)
+    14 -> Ok(SeparatorType)
+    17 -> Ok(ContainerType)
+    18 -> Ok(LabelType)
+    19 -> Ok(FileUploadType)
+    21 -> Ok(RadioGroupType)
+    22 -> Ok(CheckboxGroupType)
+    23 -> Ok(CheckboxType)
+    24 -> Ok(CollapsibleType)
+    25 -> Ok(OverflowMenuType)
+    26 -> Ok(MenuActionItemType)
+    28 -> Ok(ColorPickerType)
+    unknown -> Error(unknown)
   }
 }
 
@@ -494,13 +494,13 @@ pub fn select_type(kind: SelectKind) -> ComponentType {
   }
 }
 
-pub fn button_style_from_int(value: Int) -> Option(ButtonStyle) {
+pub fn button_style_from_int(value: Int) -> Result(ButtonStyle, Int) {
   case value {
-    1 -> Some(PrimaryButton)
-    2 -> Some(SecondaryButton)
-    3 -> Some(SuccessButton)
-    4 -> Some(DangerButton)
-    _ -> None
+    1 -> Ok(PrimaryButton)
+    2 -> Ok(SecondaryButton)
+    3 -> Ok(SuccessButton)
+    4 -> Ok(DangerButton)
+    unknown -> Error(unknown)
   }
 }
 
@@ -513,7 +513,7 @@ pub fn button_style_to_int(value: ButtonStyle) -> Int {
   }
 }
 
-pub fn button_style_decoder() -> Decoder(Option(ButtonStyle)) {
+pub fn button_style_decoder() -> Decoder(Result(ButtonStyle, Int)) {
   wire.integer() |> decode.map(button_style_from_int)
 }
 
@@ -545,28 +545,28 @@ pub fn decoder() -> Decoder(Option(Component)) {
   use type_ <- decode.field("type", wire.integer())
   use id <- wire.opt_field("id", wire.integer())
   case component_type_from_int(type_) {
-    Some(ActionRowType) -> {
+    Ok(ActionRowType) -> {
       use components <- wire.known_list_field("components", row_child_decoder())
       decode.success(Some(ActionRow(id:, components:)))
     }
 
-    Some(SectionType) -> {
+    Ok(SectionType) -> {
       use texts <- wire.known_list_field("components", section_text_decoder())
       use accessory <- decode.field("accessory", accessory_decoder())
       decode.success(option.map(accessory, Section(id:, texts:, accessory: _)))
     }
 
-    Some(TextDisplayType) -> {
+    Ok(TextDisplayType) -> {
       use content <- wire.string_field("content", "")
       decode.success(Some(TextDisplay(id:, content:)))
     }
 
-    Some(MediaGalleryType) -> {
+    Ok(MediaGalleryType) -> {
       use items <- wire.list_field("items", gallery_item_decoder())
       decode.success(Some(MediaGallery(id:, items:)))
     }
 
-    Some(FileType) -> {
+    Ok(FileType) -> {
       use file <- decode.field("file", media_decoder())
       use spoiler <- wire.flag_field("spoiler", False)
       use name <- wire.opt_field("name", decode.string)
@@ -574,7 +574,7 @@ pub fn decoder() -> Decoder(Option(Component)) {
       decode.success(Some(File(id:, file:, spoiler:, name:, size:)))
     }
 
-    Some(SeparatorType) -> {
+    Ok(SeparatorType) -> {
       use divider <- wire.flag_field("divider", True)
       use spacing <- wire.int_field("spacing", 1)
       let spacing = case spacing {
@@ -584,14 +584,14 @@ pub fn decoder() -> Decoder(Option(Component)) {
       decode.success(Some(Separator(id:, divider:, spacing:)))
     }
 
-    Some(ContainerType) -> {
+    Ok(ContainerType) -> {
       use components <- wire.known_list_field("components", decoder())
       use accent_color <- wire.opt_field("accent_color", wire.integer())
       use spoiler <- wire.flag_field("spoiler", False)
       decode.success(Some(Container(id:, components:, accent_color:, spoiler:)))
     }
 
-    Some(CollapsibleType) -> {
+    Ok(CollapsibleType) -> {
       use items <- wire.list_field("items", collapsible_item_decoder())
       decode.success(Some(Collapsible(id:, items:)))
     }
@@ -605,7 +605,7 @@ fn section_text_decoder() -> Decoder(Option(SectionText)) {
   use id <- wire.opt_field("id", wire.integer())
   use content <- wire.string_field("content", "")
   decode.success(case component_type_from_int(type_) {
-    Some(TextDisplayType) -> Some(SectionText(id:, content:))
+    Ok(TextDisplayType) -> Some(SectionText(id:, content:))
     _ -> None
   })
 }
@@ -613,7 +613,7 @@ fn section_text_decoder() -> Decoder(Option(SectionText)) {
 fn accessory_decoder() -> Decoder(Option(Accessory)) {
   use type_ <- decode.field("type", wire.integer())
   case component_type_from_int(type_) {
-    Some(ThumbnailType) -> {
+    Ok(ThumbnailType) -> {
       use id <- wire.opt_field("id", wire.integer())
       use media <- decode.field("media", media_decoder())
       use description <- wire.opt_field("description", decode.string)
@@ -713,7 +713,7 @@ fn menu_item_decoder() -> Decoder(Option(MenuItem)) {
 pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
   use type_ <- decode.field("type", wire.integer())
   case component_type_from_int(type_) {
-    Some(ButtonType) -> {
+    Ok(ButtonType) -> {
       use id <- wire.opt_field("id", wire.integer())
       use style <- wire.int_field("style", 2)
       use label <- wire.opt_field("label", decode.string)
@@ -729,8 +729,8 @@ pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
         5, _, _, _, _ | 6, _, _, _, _ -> None
         style, _, _, Some(custom_id), Ok(says) ->
           case button_style_from_int(style) {
-            Some(style) -> Some(ActionButton(custom_id:, style:, label: says))
-            None -> None
+            Ok(style) -> Some(ActionButton(custom_id:, style:, label: says))
+            Error(..) -> None
           }
         _, _, _, _, _ -> None
       }
@@ -740,14 +740,14 @@ pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
       })
     }
 
-    Some(StringSelectType) as declared
-    | Some(UserSelectType) as declared
-    | Some(RoleSelectType) as declared
-    | Some(MentionableSelectType) as declared
-    | Some(ChannelSelectType) as declared ->
+    Ok(StringSelectType) as declared
+    | Ok(UserSelectType) as declared
+    | Ok(RoleSelectType) as declared
+    | Ok(MentionableSelectType) as declared
+    | Ok(ChannelSelectType) as declared ->
       select_menu_decoder(declared) |> decode.map(Some)
 
-    Some(OverflowMenuType) -> {
+    Ok(OverflowMenuType) -> {
       use id <- wire.opt_field("id", wire.integer())
       use groups <- wire.list_field("groups", menu_group_decoder())
       decode.success(Some(OverflowMenu(id:, groups:)))
@@ -757,11 +757,13 @@ pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
   }
 }
 
-fn select_menu_decoder(declared: Option(ComponentType)) -> Decoder(RowChild) {
+fn select_menu_decoder(
+  declared: Result(ComponentType, Int),
+) -> Decoder(RowChild) {
   use id <- wire.opt_field("id", wire.integer())
   use custom_id <- wire.string_field("custom_id", "")
   use options <- wire.list_field("options", select_option_decoder())
-  use channel_types <- wire.known_list_field(
+  use channel_types <- wire.list_field(
     "channel_types",
     channel.channel_type_decoder(),
   )
@@ -774,8 +776,8 @@ fn select_menu_decoder(declared: Option(ComponentType)) -> Decoder(RowChild) {
   use max_values <- wire.opt_field("max_values", wire.integer())
   use disabled <- wire.flag_field("disabled", False)
   let kind = case declared {
-    Some(StringSelectType) -> StringSelect(options:)
-    Some(UserSelectType) ->
+    Ok(StringSelectType) -> StringSelect(options:)
+    Ok(UserSelectType) ->
       UserSelect(
         default_users: list.filter_map(default_values, fn(d) {
           case d {
@@ -784,7 +786,7 @@ fn select_menu_decoder(declared: Option(ComponentType)) -> Decoder(RowChild) {
           }
         }),
       )
-    Some(RoleSelectType) ->
+    Ok(RoleSelectType) ->
       RoleSelect(
         default_roles: list.filter_map(default_values, fn(d) {
           case d {
@@ -793,7 +795,7 @@ fn select_menu_decoder(declared: Option(ComponentType)) -> Decoder(RowChild) {
           }
         }),
       )
-    Some(MentionableSelectType) ->
+    Ok(MentionableSelectType) ->
       MentionableSelect(
         default_values: list.filter_map(default_values, fn(d) {
           case d {
@@ -1058,7 +1060,8 @@ pub fn select_entries(
     #("options", wire.opt(options) |> wire.put_list(select_option_to_json)),
     #(
       "channel_types",
-      wire.opt(channel_types) |> wire.put_list(channel.channel_type_to_json),
+      wire.opt(channel_types)
+        |> wire.put_list(wire.kind_json(_, channel.channel_type_to_int)),
     ),
     #(
       "default_values",
@@ -1100,7 +1103,7 @@ fn select_kind_parts(
   kind: SelectKind,
 ) -> #(
   Option(List(SelectOption)),
-  Option(List(channel.ChannelType)),
+  Option(List(Result(channel.ChannelType, Int))),
   List(DefaultValue),
 ) {
   case kind {

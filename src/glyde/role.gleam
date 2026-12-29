@@ -89,10 +89,14 @@ pub fn decoder() -> Decoder(Role) {
   use mentionable <- wire.flag_field("mentionable", False)
   use tags <- wire.opt_field("tags", role_tags_decoder())
   use flags <- wire.enum_field("flags", flags.from_int)
+  let colors = case colors {
+    Some(colors) -> colors
+    None -> Solid(primary: deprecated_color)
+  }
   decode.success(Role(
     id:,
     name:,
-    colors: option.unwrap(colors, Solid(primary: deprecated_color)),
+    colors:,
     hoist:,
     icon:,
     unicode_emoji:,

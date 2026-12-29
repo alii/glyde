@@ -290,15 +290,6 @@ pub fn every_dispatch_reaches_its_own_variant_test() {
     let #(wire_name, expected, body) = row
     let value = decoded(wire_name, body)
     assert tag(value) == expected
-    assert event.name(value) == wire_name
-    assert event.is_modelled(wire_name)
-  })
-}
-
-pub fn name_round_trips_for_every_modelled_dispatch_test() {
-  list.each(dispatch_table(), fn(row) {
-    let #(wire_name, _, body) = row
-    assert event.is_modelled(event.name(decoded(wire_name, body)))
   })
 }
 
@@ -306,8 +297,6 @@ pub fn an_unmodelled_name_keeps_its_payload_test() {
   let body = "{\"a\":1}"
   let value = decoded("SOME_FUTURE_EVENT", body)
   assert value == event.Raw("SOME_FUTURE_EVENT", payload(body))
-  assert event.name(value) == "SOME_FUTURE_EVENT"
-  assert event.is_modelled("SOME_FUTURE_EVENT") == False
 
   let assert event.Raw(_, data) = value
   assert decode.run(data, decode.at(["a"], decode.int)) == Ok(1)
@@ -322,13 +311,11 @@ pub fn a_modelled_name_with_a_bad_payload_reports_errors_test() {
   assert result.data == payload(body)
   assert event.decode("MESSAGE_CREATE", payload(body))
     == event.Raw("MESSAGE_CREATE", payload(body))
-  assert event.is_modelled(result.name)
 }
 
 pub fn an_unmodelled_name_reports_no_errors_test() {
   let result = event.dispatch("SOME_FUTURE_EVENT", payload("{}"))
   assert result.outcome == event.Unmodelled
-  assert event.is_modelled(result.name) == False
 }
 
 pub fn the_raw_payload_travels_with_a_decoded_event_test() {
@@ -368,22 +355,13 @@ pub fn the_untyped_dispatches_reach_the_hatch_test() {
     "APPLICATION_COMMAND_PERMISSIONS_UPDATE",
   ]
   list.each(untyped, fn(wire_name) {
-    assert event.is_modelled(wire_name) == False
-    assert tag(decoded(wire_name, "{}")) == "Raw"
-    assert event.name(decoded(wire_name, "{}")) == wire_name
+    assert event.dispatch(wire_name, payload("{}")).outcome == event.Unmodelled
+    assert decoded(wire_name, "{}") == event.Raw(wire_name, payload("{}"))
   })
 
-  assert event.is_modelled("message_create") == False
-  assert event.is_modelled("MESSAGE_CREATE ") == False
-  assert event.is_modelled("") == False
-}
-
-pub fn name_is_total_over_the_hatch_test() {
-  assert event.name(event.Raw("ANYTHING", dynamic.nil())) == "ANYTHING"
-  assert event.name(event.GuildRemoved(id: id.from_string("10")))
-    == "GUILD_DELETE"
-  assert event.name(event.GuildCreateUnavailable(id: id.from_string("10")))
-    == "GUILD_CREATE"
+  list.each(["message_create", "MESSAGE_CREATE ", ""], fn(wire_name) {
+    assert event.dispatch(wire_name, payload("{}")).outcome == event.Unmodelled
+  })
 }
 
 pub fn thread_members_update_names_who_came_and_went_test() {

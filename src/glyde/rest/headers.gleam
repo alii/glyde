@@ -20,7 +20,7 @@ pub type ScopeHeader {
 
 pub type BodyEvidence {
   RateLimitBody(global: Bool)
-  NoBody
+  UnreadableBody(error: json.DecodeError)
 }
 
 pub type Outcome =
@@ -145,7 +145,7 @@ fn throttled(headers: List(#(String, String)), body: BitArray) -> Outcome {
 fn read_body(body: BitArray) -> #(Option(Int), BodyEvidence) {
   case json.parse_bits(body, rate_limit_body()) {
     Ok(#(seconds, global)) -> #(millis(seconds), RateLimitBody(global:))
-    Error(_) -> #(None, NoBody)
+    Error(error) -> #(None, UnreadableBody(error:))
   }
 }
 
@@ -198,7 +198,7 @@ pub fn resolve_scope(
         RateLimitBody(global: True), _, _ -> GlobalScope
         _, Some("true"), _ -> GlobalScope
 
-        NoBody, None, None -> GlobalScope
+        UnreadableBody(..), None, None -> GlobalScope
 
         _, _, _ -> UserScope
       }

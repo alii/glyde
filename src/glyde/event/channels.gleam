@@ -114,17 +114,16 @@ pub fn pins_update_decoder(
 }
 
 pub fn thread_delete_decoder(
-  build: fn(id.ChannelId, id.GuildId, Option(id.ChannelId), channel.ChannelType) ->
-    event,
+  build: fn(
+    id.ChannelId,
+    id.GuildId,
+    Option(id.ChannelId),
+    Result(channel.ChannelType, Int),
+  ) -> event,
 ) -> Decoder(event) {
   use thread_id <- decode.field("id", id.decoder())
   use guild_id <- decode.field("guild_id", id.decoder())
   use parent_id <- wire.opt_field("parent_id", id.decoder())
-  use type_ <- wire.type_field(
-    "type",
-    channel.channel_type_from_int,
-    channel.GuildText,
-    "ChannelType",
-  )
+  use type_ <- wire.kind_field("type", channel.channel_type_from_int)
   decode.success(build(thread_id, guild_id, parent_id, type_))
 }

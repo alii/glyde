@@ -18,7 +18,7 @@ import glyde/wire
 pub type ApplicationCommand {
   ApplicationCommand(
     id: id.CommandId,
-    type_: ApplicationCommandType,
+    type_: Result(ApplicationCommandType, Int),
     application_id: id.ApplicationId,
     guild_id: Option(id.GuildId),
     name: String,
@@ -29,8 +29,8 @@ pub type ApplicationCommand {
     default_member_permissions: Option(permissions.Permissions),
     dm_permission: Option(Bool),
     nsfw: Bool,
-    integration_types: List(ApplicationIntegrationType),
-    contexts: Option(List(InteractionContextType)),
+    integration_types: List(Result(ApplicationIntegrationType, Int)),
+    contexts: Option(List(Result(InteractionContextType, Int))),
     version: String,
     name_localized: Option(String),
     description_localized: Option(String),
@@ -96,7 +96,7 @@ pub type OptionKind {
     min: Option(Float),
     max: Option(Float),
   )
-  ChannelKind(channel_types: List(channel.ChannelType))
+  ChannelKind(channel_types: List(Result(channel.ChannelType, Int)))
   BooleanKind
   UserKind
   RoleKind
@@ -232,13 +232,15 @@ pub fn sub_command_group(
   option(name, description, SubCommandGroupKind(options:))
 }
 
-pub fn command_type_from_int(value: Int) -> Option(ApplicationCommandType) {
+pub fn command_type_from_int(
+  value: Int,
+) -> Result(ApplicationCommandType, Int) {
   case value {
-    1 -> Some(ChatInput)
-    2 -> Some(UserCommand)
-    3 -> Some(MessageCommand)
-    4 -> Some(PrimaryEntryPoint)
-    _ -> None
+    1 -> Ok(ChatInput)
+    2 -> Ok(UserCommand)
+    3 -> Ok(MessageCommand)
+    4 -> Ok(PrimaryEntryPoint)
+    unknown -> Error(unknown)
   }
 }
 
@@ -255,12 +257,14 @@ pub fn command_type_to_json(value: ApplicationCommandType) -> Json {
   json.int(command_type_to_int(value))
 }
 
-pub fn context_type_from_int(value: Int) -> Option(InteractionContextType) {
+pub fn context_type_from_int(
+  value: Int,
+) -> Result(InteractionContextType, Int) {
   case value {
-    0 -> Some(GuildContext)
-    1 -> Some(BotDmContext)
-    2 -> Some(PrivateChannelContext)
-    _ -> None
+    0 -> Ok(GuildContext)
+    1 -> Ok(BotDmContext)
+    2 -> Ok(PrivateChannelContext)
+    unknown -> Error(unknown)
   }
 }
 
@@ -272,7 +276,7 @@ pub fn context_type_to_int(value: InteractionContextType) -> Int {
   }
 }
 
-pub fn context_type_decoder() -> Decoder(Option(InteractionContextType)) {
+pub fn context_type_decoder() -> Decoder(Result(InteractionContextType, Int)) {
   wire.integer() |> decode.map(context_type_from_int)
 }
 
@@ -282,11 +286,11 @@ pub fn context_type_to_json(value: InteractionContextType) -> Json {
 
 pub fn integration_type_from_int(
   value: Int,
-) -> Option(ApplicationIntegrationType) {
+) -> Result(ApplicationIntegrationType, Int) {
   case value {
-    0 -> Some(GuildInstall)
-    1 -> Some(UserInstall)
-    _ -> None
+    0 -> Ok(GuildInstall)
+    1 -> Ok(UserInstall)
+    unknown -> Error(unknown)
   }
 }
 
@@ -297,7 +301,9 @@ pub fn integration_type_to_int(value: ApplicationIntegrationType) -> Int {
   }
 }
 
-pub fn integration_type_decoder() -> Decoder(Option(ApplicationIntegrationType)) {
+pub fn integration_type_decoder() -> Decoder(
+  Result(ApplicationIntegrationType, Int),
+) {
   wire.integer() |> decode.map(integration_type_from_int)
 }
 
@@ -307,20 +313,20 @@ pub fn integration_type_to_json(value: ApplicationIntegrationType) -> Json {
 
 pub fn option_type_from_int(
   value: Int,
-) -> Option(ApplicationCommandOptionType) {
+) -> Result(ApplicationCommandOptionType, Int) {
   case value {
-    1 -> Some(SubCommand)
-    2 -> Some(SubCommandGroup)
-    3 -> Some(StringOption)
-    4 -> Some(IntegerOption)
-    5 -> Some(BooleanOption)
-    6 -> Some(UserOption)
-    7 -> Some(ChannelOption)
-    8 -> Some(RoleOption)
-    9 -> Some(MentionableOption)
-    10 -> Some(NumberOption)
-    11 -> Some(AttachmentOption)
-    _ -> None
+    1 -> Ok(SubCommand)
+    2 -> Ok(SubCommandGroup)
+    3 -> Ok(StringOption)
+    4 -> Ok(IntegerOption)
+    5 -> Ok(BooleanOption)
+    6 -> Ok(UserOption)
+    7 -> Ok(ChannelOption)
+    8 -> Ok(RoleOption)
+    9 -> Ok(MentionableOption)
+    10 -> Ok(NumberOption)
+    11 -> Ok(AttachmentOption)
+    unknown -> Error(unknown)
   }
 }
 
@@ -376,8 +382,8 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
   use <- decode.recursive
   use declared <- decode.field("type", wire.integer())
   case option_type_from_int(declared) {
-    None -> decode.success(None)
-    Some(type_) -> {
+    Error(..) -> decode.success(None)
+    Ok(type_) -> {
       use name <- decode.field("name", decode.string)
       use name_localizations <- wire.opt_field(
         "name_localizations",
@@ -390,7 +396,7 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
       )
       use required <- wire.flag_field("required", False)
       use options <- wire.known_list_field("options", option_decoder())
-      use channel_types <- wire.known_list_field(
+      use channel_types <- wire.list_field(
         "channel_types",
         channel.channel_type_decoder(),
       )
@@ -460,12 +466,7 @@ fn suggestions_field(
 
 pub fn decoder() -> Decoder(ApplicationCommand) {
   use id <- decode.field("id", id.decoder())
-  use type_ <- wire.type_or(
-    "type",
-    command_type_from_int,
-    ChatInput,
-    "ApplicationCommandType",
-  )
+  use type_ <- wire.kind_or("type", command_type_from_int, ChatInput)
   use application_id <- decode.field("application_id", id.decoder())
   use guild_id <- wire.opt_field("guild_id", id.decoder())
   use name <- decode.field("name", decode.string)
@@ -485,13 +486,13 @@ pub fn decoder() -> Decoder(ApplicationCommand) {
   )
   use dm_permission <- wire.opt_field("dm_permission", decode.bool)
   use nsfw <- wire.flag_field("nsfw", False)
-  use integration_types <- wire.known_list_field(
+  use integration_types <- wire.list_field(
     "integration_types",
     integration_type_decoder(),
   )
   use contexts <- wire.opt_field(
     "contexts",
-    decode.list(context_type_decoder()) |> decode.map(option.values),
+    decode.list(context_type_decoder()),
   )
   use version <- wire.string_field("version", "")
   use name_localized <- wire.opt_field("name_localized", decode.string)
@@ -620,10 +621,10 @@ fn kind_entries(kind: OptionKind) -> List(#(String, Field(Json))) {
     ChannelKind(channel_types:) -> [
       #(
         "channel_types",
-        wire.put_list(
-          wire.opt_list(channel_types),
-          channel.channel_type_to_json,
-        ),
+        wire.put_list(wire.opt_list(channel_types), wire.kind_json(
+          _,
+          channel.channel_type_to_int,
+        )),
       ),
     ]
 

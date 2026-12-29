@@ -68,7 +68,7 @@ pub fn reaction_remove_is_not_a_mirror_of_reaction_add_test() {
       guild_id: Some(id.from_string("10")),
       emoji: emoji.unicode("🔥"),
       burst: False,
-      type_: message.NormalReaction,
+      type_: Ok(message.NormalReaction),
     ))
 }
 
@@ -81,7 +81,7 @@ pub fn reaction_add_carries_its_three_extra_fields_test() {
   assert added.message_author_id == Some(id.from_string("71"))
   assert added.burst
   assert added.burst_colors == ["#ff0000"]
-  assert added.type_ == message.BurstReaction
+  assert added.type_ == Ok(message.BurstReaction)
   assert option.is_some(added.member)
 
   let bare =
@@ -94,7 +94,7 @@ pub fn reaction_add_carries_its_three_extra_fields_test() {
   assert dm.guild_id == None
   assert dm.burst == False
   assert dm.burst_colors == []
-  assert dm.type_ == message.NormalReaction
+  assert dm.type_ == Ok(message.NormalReaction)
 }
 
 pub fn a_reaction_type_that_is_not_a_number_is_malformed_test() {
@@ -105,17 +105,17 @@ pub fn a_reaction_type_that_is_not_a_number_is_malformed_test() {
   assert errors != []
 }
 
-pub fn an_unmodelled_reaction_type_fails_the_decode_test() {
+pub fn an_unknown_reaction_type_is_kept_test() {
   let body =
     "{\"user_id\":\"70\",\"channel_id\":\"20\",\"message_id\":\"30\",\"emoji\":{\"name\":\"x\"},\"type\":7}"
-  let assert event.Malformed(errors:) =
-    event.dispatch("MESSAGE_REACTION_ADD", payload(body)).outcome
-  assert errors != []
+  let assert event.MessageReactionAdd(added) =
+    decoded("MESSAGE_REACTION_ADD", body)
+  assert added.type_ == Error(7)
 
   let types = [message.NormalReaction, message.BurstReaction]
   list.each(types, fn(value) {
     assert message.reaction_type_from_int(message.reaction_type_to_int(value))
-      == Some(value)
+      == Ok(value)
   })
-  assert message.reaction_type_from_int(7) == None
+  assert message.reaction_type_from_int(7) == Error(7)
 }

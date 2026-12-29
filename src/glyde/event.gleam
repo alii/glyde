@@ -76,7 +76,7 @@ pub type Event {
     id: id.ChannelId,
     guild_id: id.GuildId,
     parent_id: Option(id.ChannelId),
-    type_: channel.ChannelType,
+    type_: Result(channel.ChannelType, Int),
   )
 
   ThreadListSync(channels.ThreadListSync)
@@ -184,61 +184,6 @@ pub fn dispatch(name: String, data: Dynamic) -> Dispatch {
         Ok(event) -> Dispatch(name:, data:, outcome: Decoded(event))
         Error(errors) -> Dispatch(name:, data:, outcome: Malformed(errors:))
       }
-  }
-}
-
-pub fn is_modelled(name: String) -> Bool {
-  option.is_some(decoder_for(name))
-}
-
-pub fn name(event: Event) -> String {
-  case event {
-    ReadyEvent(_) -> "READY"
-    ResumedEvent -> "RESUMED"
-    RateLimitedEvent(_) -> "RATE_LIMITED"
-    GuildCreateAvailable(_) | GuildCreateUnavailable(_) -> "GUILD_CREATE"
-    GuildUpdate(_) -> "GUILD_UPDATE"
-    GuildUnavailable(_) | GuildRemoved(_) -> "GUILD_DELETE"
-    GuildMemberAdd(..) -> "GUILD_MEMBER_ADD"
-    GuildMemberRemove(..) -> "GUILD_MEMBER_REMOVE"
-    GuildMemberUpdate(..) -> "GUILD_MEMBER_UPDATE"
-    GuildMembersChunk(_) -> "GUILD_MEMBERS_CHUNK"
-    GuildRoleCreate(..) -> "GUILD_ROLE_CREATE"
-    GuildRoleUpdate(..) -> "GUILD_ROLE_UPDATE"
-    GuildRoleDelete(..) -> "GUILD_ROLE_DELETE"
-    GuildBanAdd(..) -> "GUILD_BAN_ADD"
-    GuildBanRemove(..) -> "GUILD_BAN_REMOVE"
-    GuildEmojisUpdate(..) -> "GUILD_EMOJIS_UPDATE"
-    ChannelCreate(_) -> "CHANNEL_CREATE"
-    ChannelUpdate(_) -> "CHANNEL_UPDATE"
-    ChannelDelete(_) -> "CHANNEL_DELETE"
-    ChannelPinsUpdate(..) -> "CHANNEL_PINS_UPDATE"
-    ThreadCreate(_) -> "THREAD_CREATE"
-    ThreadUpdate(_) -> "THREAD_UPDATE"
-    ThreadDelete(..) -> "THREAD_DELETE"
-    ThreadListSync(_) -> "THREAD_LIST_SYNC"
-    ThreadMembersUpdate(_) -> "THREAD_MEMBERS_UPDATE"
-    InviteCreate(_) -> "INVITE_CREATE"
-    InviteDelete(..) -> "INVITE_DELETE"
-    WebhooksUpdate(..) -> "WEBHOOKS_UPDATE"
-    MessageCreate(_) -> "MESSAGE_CREATE"
-    MessageUpdate(_) -> "MESSAGE_UPDATE"
-    MessageDelete(..) -> "MESSAGE_DELETE"
-    MessageDeleteBulk(..) -> "MESSAGE_DELETE_BULK"
-    MessageReactionAdd(_) -> "MESSAGE_REACTION_ADD"
-    MessageReactionRemove(_) -> "MESSAGE_REACTION_REMOVE"
-    MessageReactionRemoveAll(..) -> "MESSAGE_REACTION_REMOVE_ALL"
-    MessageReactionRemoveEmoji(..) -> "MESSAGE_REACTION_REMOVE_EMOJI"
-    MessagePollVoteAdd(_) -> "MESSAGE_POLL_VOTE_ADD"
-    MessagePollVoteRemove(_) -> "MESSAGE_POLL_VOTE_REMOVE"
-    InteractionCreate(_) -> "INTERACTION_CREATE"
-    TypingStartEvent(_) -> "TYPING_START"
-    UserUpdate(_) -> "USER_UPDATE"
-    VoiceStateUpdate(_) -> "VOICE_STATE_UPDATE"
-    VoiceServerUpdate(..) -> "VOICE_SERVER_UPDATE"
-    VoiceChannelStatusUpdate(..) -> "VOICE_CHANNEL_STATUS_UPDATE"
-    VoiceChannelStartTimeUpdate(..) -> "VOICE_CHANNEL_START_TIME_UPDATE"
-    Raw(wire_name, _) -> wire_name
   }
 }
 

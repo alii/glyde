@@ -4,6 +4,7 @@ import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import glyde/api
 import glyde/application_command
 import glyde/attachment
@@ -58,7 +59,7 @@ pub type Interaction {
     locale: Option(String),
     guild_locale: Option(String),
     authorizing_integration_owners: Dict(IntegrationOwnerKey, AuthorizingOwner),
-    context: Option(application_command.InteractionContextType),
+    context: Option(Result(application_command.InteractionContextType, Int)),
     attachment_size_limit: Option(Int),
   )
 }
@@ -67,10 +68,8 @@ pub type InteractionGuild {
   InteractionGuild(id: id.GuildId, locale: String, features: List(String))
 }
 
-pub type IntegrationOwnerKey {
-  KnownIntegration(application_command.ApplicationIntegrationType)
-  UnparsedIntegrationKey(String)
-}
+pub type IntegrationOwnerKey =
+  Result(application_command.ApplicationIntegrationType, String)
 
 pub type AuthorizingOwner {
   OwnedBy(String)
@@ -89,7 +88,7 @@ pub type InteractionData {
   CommandData(
     id: id.CommandId,
     name: String,
-    type_: application_command.ApplicationCommandType,
+    type_: Result(application_command.ApplicationCommandType, Int),
     resolved: ResolvedData,
     options: List(InteractionOption),
     guild_id: Option(id.GuildId),
@@ -99,14 +98,14 @@ pub type InteractionData {
   AutocompleteData(
     id: id.CommandId,
     name: String,
-    type_: application_command.ApplicationCommandType,
+    type_: Result(application_command.ApplicationCommandType, Int),
     options: List(InteractionOption),
     guild_id: Option(id.GuildId),
   )
 
   ComponentData(
     custom_id: String,
-    submission: Option(ComponentSubmission),
+    submission: Result(ComponentSubmission, Int),
     resolved: ResolvedData,
   )
 
@@ -147,7 +146,7 @@ pub type Mentionable {
 pub type InteractionOption {
   InteractionOption(
     name: String,
-    type_: Option(application_command.ApplicationCommandOptionType),
+    type_: Result(application_command.ApplicationCommandOptionType, Int),
     value: OptionValue,
     options: List(InteractionOption),
     focused: Bool,
@@ -176,7 +175,7 @@ pub type ResolvedData {
 pub type ResolvedChannel {
   ResolvedChannel(
     id: id.ChannelId,
-    type_: channel.ChannelType,
+    type_: Result(channel.ChannelType, Int),
     name: Option(String),
     permissions: Option(permissions.Effective),
     app_permissions: Option(permissions.Effective),
@@ -195,7 +194,7 @@ pub type InteractionCallbackResponse {
 pub type InteractionCallback {
   InteractionCallback(
     id: id.InteractionId,
-    type_: InteractionType,
+    type_: Result(InteractionType, Int),
     response_message_id: Option(id.MessageId),
     response_message_loading: Option(Bool),
     response_message_ephemeral: Option(Bool),
@@ -204,7 +203,7 @@ pub type InteractionCallback {
 
 pub type InteractionCallbackResource {
   InteractionCallbackResource(
-    type_: InteractionCallbackType,
+    type_: Result(InteractionCallbackType, Int),
     message: Option(message.Message),
   )
 }
@@ -221,14 +220,14 @@ pub type InteractionCallbackType {
   LaunchActivityCallback
 }
 
-pub fn interaction_type_from_int(value: Int) -> Option(InteractionType) {
+pub fn interaction_type_from_int(value: Int) -> Result(InteractionType, Int) {
   case value {
-    1 -> Some(PingInteraction)
-    2 -> Some(ApplicationCommandInteraction)
-    3 -> Some(MessageComponentInteraction)
-    4 -> Some(AutocompleteInteraction)
-    5 -> Some(ModalSubmitInteraction)
-    _ -> None
+    1 -> Ok(PingInteraction)
+    2 -> Ok(ApplicationCommandInteraction)
+    3 -> Ok(MessageComponentInteraction)
+    4 -> Ok(AutocompleteInteraction)
+    5 -> Ok(ModalSubmitInteraction)
+    unknown -> Error(unknown)
   }
 }
 
@@ -242,26 +241,28 @@ pub fn interaction_type_to_int(value: InteractionType) -> Int {
   }
 }
 
-pub fn interaction_type_decoder() -> Decoder(InteractionType) {
-  wire.strict(interaction_type_from_int, PingInteraction, "InteractionType")
+pub fn interaction_type_decoder() -> Decoder(Result(InteractionType, Int)) {
+  wire.integer() |> decode.map(interaction_type_from_int)
 }
 
 pub fn interaction_type_to_json(value: InteractionType) -> Json {
   json.int(interaction_type_to_int(value))
 }
 
-pub fn callback_type_from_int(value: Int) -> Option(InteractionCallbackType) {
+pub fn callback_type_from_int(
+  value: Int,
+) -> Result(InteractionCallbackType, Int) {
   case value {
-    1 -> Some(PongCallback)
-    4 -> Some(ChannelMessageWithSourceCallback)
-    5 -> Some(DeferredChannelMessageWithSourceCallback)
-    6 -> Some(DeferredUpdateMessageCallback)
-    7 -> Some(UpdateMessageCallback)
-    8 -> Some(AutocompleteResultCallback)
-    9 -> Some(ModalCallback)
-    10 -> Some(PremiumRequiredCallback)
-    12 -> Some(LaunchActivityCallback)
-    _ -> None
+    1 -> Ok(PongCallback)
+    4 -> Ok(ChannelMessageWithSourceCallback)
+    5 -> Ok(DeferredChannelMessageWithSourceCallback)
+    6 -> Ok(DeferredUpdateMessageCallback)
+    7 -> Ok(UpdateMessageCallback)
+    8 -> Ok(AutocompleteResultCallback)
+    9 -> Ok(ModalCallback)
+    10 -> Ok(PremiumRequiredCallback)
+    12 -> Ok(LaunchActivityCallback)
+    unknown -> Error(unknown)
   }
 }
 
@@ -279,8 +280,8 @@ pub fn callback_type_to_int(value: InteractionCallbackType) -> Int {
   }
 }
 
-pub fn callback_type_decoder() -> Decoder(InteractionCallbackType) {
-  wire.strict(callback_type_from_int, PongCallback, "InteractionCallbackType")
+pub fn callback_type_decoder() -> Decoder(Result(InteractionCallbackType, Int)) {
+  wire.integer() |> decode.map(callback_type_from_int)
 }
 
 pub fn callback_type_to_json(value: InteractionCallbackType) -> Json {
@@ -297,7 +298,7 @@ pub fn invoking_user(interaction: Interaction) -> Option(user.User) {
 pub fn target_user_id(data: InteractionData) -> Option(id.UserId) {
   case data {
     CommandData(
-      type_: application_command.UserCommand,
+      type_: Ok(application_command.UserCommand),
       target_id: Some(target),
       ..,
     ) -> Some(id.from_string(target))
@@ -308,7 +309,7 @@ pub fn target_user_id(data: InteractionData) -> Option(id.UserId) {
 pub fn target_message_id(data: InteractionData) -> Option(id.MessageId) {
   case data {
     CommandData(
-      type_: application_command.MessageCommand,
+      type_: Ok(application_command.MessageCommand),
       target_id: Some(target),
       ..,
     ) -> Some(id.from_string(target))
@@ -345,14 +346,13 @@ fn authorizing_owner_decoder() -> Decoder(AuthorizingOwner) {
 
 fn integration_owner_key_decoder() -> Decoder(IntegrationOwnerKey) {
   use key <- decode.map(decode.string)
-  case
-    option.then(
-      option.from_result(int.parse(key)),
-      application_command.integration_type_from_int,
-    )
-  {
-    Some(value) -> KnownIntegration(value)
-    None -> UnparsedIntegrationKey(key)
+  case int.parse(key) {
+    Ok(number) ->
+      case application_command.integration_type_from_int(number) {
+        Ok(known) -> Ok(known)
+        Error(..) -> Error(key)
+      }
+    Error(Nil) -> Error(key)
   }
 }
 
@@ -360,14 +360,9 @@ fn authorizing_owner(
   interaction: Interaction,
   install: application_command.ApplicationIntegrationType,
 ) -> Option(id.Id(k)) {
-  case
-    dict.get(
-      interaction.authorizing_integration_owners,
-      KnownIntegration(install),
-    )
-  {
+  case dict.get(interaction.authorizing_integration_owners, Ok(install)) {
     Ok(OwnedBy(owner)) -> Some(id.from_string(owner))
-    _ -> None
+    Ok(NoOwner) | Error(Nil) -> None
   }
 }
 
@@ -399,12 +394,7 @@ pub fn interaction_guild_decoder() -> Decoder(InteractionGuild) {
 
 pub fn resolved_channel_decoder() -> Decoder(ResolvedChannel) {
   use id <- decode.field("id", id.decoder())
-  use type_ <- wire.type_field(
-    "type",
-    channel.channel_type_from_int,
-    channel.GuildText,
-    "ChannelType",
-  )
+  use type_ <- wire.kind_field("type", channel.channel_type_from_int)
   use name <- wire.opt_field("name", decode.string)
   use perms <- wire.opt_field("permissions", permissions.effective_decoder())
   use app_permissions <- wire.opt_field(
@@ -453,23 +443,23 @@ pub fn resolved_decoder() -> Decoder(ResolvedData) {
 }
 
 fn option_value_decoder(
-  option_type: Option(application_command.ApplicationCommandOptionType),
+  option_type: Result(application_command.ApplicationCommandOptionType, Int),
 ) -> Decoder(OptionValue) {
   case option_type {
-    Some(application_command.SubCommand)
-    | Some(application_command.SubCommandGroup) -> decode.success(NoValue)
-    Some(application_command.IntegerOption) ->
+    Ok(application_command.SubCommand)
+    | Ok(application_command.SubCommandGroup) -> decode.success(NoValue)
+    Ok(application_command.IntegerOption) ->
       decode.one_of(wire.integer() |> decode.map(IntValue), [
         wire.number() |> decode.map(FloatValue),
         decode.string |> decode.map(StringValue),
         decode.success(NoValue),
       ])
-    Some(application_command.BooleanOption) ->
+    Ok(application_command.BooleanOption) ->
       decode.one_of(decode.bool |> decode.map(BoolValue), [
         decode.string |> decode.map(StringValue),
         decode.success(NoValue),
       ])
-    Some(application_command.NumberOption) ->
+    Ok(application_command.NumberOption) ->
       decode.one_of(wire.number() |> decode.map(FloatValue), [
         decode.string |> decode.map(StringValue),
         decode.success(NoValue),
@@ -514,11 +504,10 @@ pub fn data_decoder(
 fn command_data_decoder() -> Decoder(InteractionData) {
   use id <- decode.field("id", id.decoder())
   use name <- wire.string_field("name", "")
-  use type_ <- wire.type_or(
+  use type_ <- wire.kind_or(
     "type",
     application_command.command_type_from_int,
     application_command.ChatInput,
-    "ApplicationCommandType",
   )
   use resolved <- wire.defaulted_field(
     "resolved",
@@ -542,11 +531,10 @@ fn command_data_decoder() -> Decoder(InteractionData) {
 fn autocomplete_data_decoder() -> Decoder(InteractionData) {
   use id <- decode.field("id", id.decoder())
   use name <- wire.string_field("name", "")
-  use type_ <- wire.type_or(
+  use type_ <- wire.kind_or(
     "type",
     application_command.command_type_from_int,
     application_command.ChatInput,
-    "ApplicationCommandType",
   )
   use options <- wire.list_field("options", option_decoder())
   use guild_id <- wire.opt_field("guild_id", id.decoder())
@@ -564,11 +552,7 @@ fn component_data_decoder() -> Decoder(InteractionData) {
   )
   decode.success(ComponentData(
     custom_id:,
-    submission: submission(
-      component.component_type_from_int(component_type),
-      values,
-      resolved,
-    ),
+    submission: submission(component_type, values, resolved),
     resolved:,
   ))
 }
@@ -593,11 +577,11 @@ fn modal_entry_decoder(
 ) -> Decoder(List(#(String, ModalAnswer))) {
   use type_ <- decode.field("type", wire.integer())
   case component.component_type_from_int(type_) {
-    Some(component.LabelType) -> {
+    Ok(component.LabelType) -> {
       use answer <- decode.field("component", modal_answer_decoder(resolved))
       decode.success(option.values([answer]))
     }
-    Some(component.ActionRowType) -> {
+    Ok(component.ActionRowType) -> {
       use answers <- wire.known_list_field(
         "components",
         modal_answer_decoder(resolved),
@@ -611,44 +595,45 @@ fn modal_entry_decoder(
 fn modal_answer_decoder(
   resolved: ResolvedData,
 ) -> Decoder(Option(#(String, ModalAnswer))) {
-  use type_ <- decode.field("type", wire.integer())
+  use declared <- decode.field("type", wire.integer())
   use custom_id <- wire.string_field("custom_id", "")
-  let type_ = component.component_type_from_int(type_)
+  let type_ = component.component_type_from_int(declared)
   use answer <- decode.map(case type_ {
-    Some(component.TextInputType) -> {
+    Ok(component.TextInputType) -> {
       use value <- wire.string_field("value", "")
       decode.success(Some(TextAnswer(value)))
     }
-    Some(component.FileUploadType) -> {
+    Ok(component.FileUploadType) -> {
       use files <- wire.list_field("values", id.decoder())
       decode.success(Some(FilesAnswer(files)))
     }
-    Some(component.RadioGroupType) -> {
+    Ok(component.RadioGroupType) -> {
       use value <- wire.opt_field("value", decode.string)
       decode.success(Some(RadioAnswer(value)))
     }
-    Some(component.CheckboxGroupType) -> {
+    Ok(component.CheckboxGroupType) -> {
       use values <- wire.list_field("values", decode.string)
       decode.success(Some(CheckboxesAnswer(values)))
     }
-    Some(component.CheckboxType) -> {
+    Ok(component.CheckboxType) -> {
       use value <- wire.flag_field("value", False)
       decode.success(Some(CheckboxAnswer(value)))
     }
-    Some(component.ColorPickerType) -> {
+    Ok(component.ColorPickerType) -> {
       use value <- wire.opt_field("value", wire.integer())
       decode.success(Some(ColorAnswer(value)))
     }
-    Some(component.StringSelectType)
-    | Some(component.UserSelectType)
-    | Some(component.RoleSelectType)
-    | Some(component.MentionableSelectType)
-    | Some(component.ChannelSelectType) -> {
+    Ok(component.StringSelectType)
+    | Ok(component.UserSelectType)
+    | Ok(component.RoleSelectType)
+    | Ok(component.MentionableSelectType)
+    | Ok(component.ChannelSelectType) -> {
       use values <- wire.list_field("values", decode.string)
-      decode.success(option.map(
-        submission(type_, values, resolved),
-        SelectAnswer,
-      ))
+      decode.success(
+        submission(declared, values, resolved)
+        |> result.map(SelectAnswer)
+        |> option.from_result,
+      )
     }
     _ -> decode.success(None)
   })
@@ -656,29 +641,29 @@ fn modal_answer_decoder(
 }
 
 fn submission(
-  component_type: Option(component.ComponentType),
+  component_type: Int,
   values: List(String),
   resolved: ResolvedData,
-) -> Option(ComponentSubmission) {
-  case component_type {
-    Some(component.ButtonType) -> Some(ButtonPress)
-    Some(component.StringSelectType) -> Some(StringSelect(values:))
-    Some(component.UserSelectType) ->
-      Some(UserSelect(users: list.map(values, id.from_string)))
-    Some(component.RoleSelectType) ->
-      Some(RoleSelect(roles: list.map(values, id.from_string)))
-    Some(component.MentionableSelectType) ->
-      Some(
+) -> Result(ComponentSubmission, Int) {
+  case component.component_type_from_int(component_type) {
+    Ok(component.ButtonType) -> Ok(ButtonPress)
+    Ok(component.StringSelectType) -> Ok(StringSelect(values:))
+    Ok(component.UserSelectType) ->
+      Ok(UserSelect(users: list.map(values, id.from_string)))
+    Ok(component.RoleSelectType) ->
+      Ok(RoleSelect(roles: list.map(values, id.from_string)))
+    Ok(component.MentionableSelectType) ->
+      Ok(
         MentionableSelect(
           mentions: list.filter_map(values, fn(raw) {
             option.to_result(mentionable(raw, resolved), Nil)
           }),
         ),
       )
-    Some(component.ChannelSelectType) ->
-      Some(ChannelSelect(channels: list.map(values, id.from_string)))
-    Some(component.MenuActionItemType) -> Some(MenuItemPress)
-    _ -> None
+    Ok(component.ChannelSelectType) ->
+      Ok(ChannelSelect(channels: list.map(values, id.from_string)))
+    Ok(component.MenuActionItemType) -> Ok(MenuItemPress)
+    _ -> Error(component_type)
   }
 }
 
@@ -697,7 +682,10 @@ fn mentionable(raw: String, resolved: ResolvedData) -> Option(Mentionable) {
 pub fn decoder() -> Decoder(Interaction) {
   use id <- decode.field("id", id.decoder())
   use application_id <- decode.field("application_id", id.decoder())
-  use type_ <- decode.field("type", interaction_type_decoder())
+  use type_ <- decode.field(
+    "type",
+    wire.strict(interaction_type_from_int, PingInteraction, "InteractionType"),
+  )
   use data <- wire.defaulted_field("data", data_decoder(type_), NoData)
   use guild <- wire.opt_field("guild", interaction_guild_decoder())
   use guild_id <- wire.opt_field("guild_id", id.decoder())
@@ -849,7 +837,7 @@ fn id_option(
 ) -> Option(id.Id(k)) {
   case find_option(options, name) {
     Some(InteractionOption(type_:, value: StringValue(raw), ..)) ->
-      case type_ == Some(accepting) {
+      case type_ == Ok(accepting) {
         True -> Some(id.from_string(raw))
         False -> None
       }
@@ -892,7 +880,7 @@ pub fn mentionable_option(
 ) -> Option(Mentionable) {
   case find_option(options, name) {
     Some(InteractionOption(
-      type_: Some(application_command.MentionableOption),
+      type_: Ok(application_command.MentionableOption),
       value: StringValue(raw),
       ..,
     )) -> mentionable(raw, resolved)
@@ -929,8 +917,8 @@ pub fn subcommand_path(
 
 fn is_subcommand_like(option: InteractionOption) -> Bool {
   case option.type_ {
-    Some(application_command.SubCommand)
-    | Some(application_command.SubCommandGroup) -> True
+    Ok(application_command.SubCommand)
+    | Ok(application_command.SubCommandGroup) -> True
     _ -> False
   }
 }

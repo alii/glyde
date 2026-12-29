@@ -24,16 +24,20 @@ pub fn thread_delete_is_a_four_key_payload_test() {
       id: id.from_string("21"),
       guild_id: id.from_string("10"),
       parent_id: Some(id.from_string("20")),
-      type_: channel.PublicThread,
+      type_: Ok(channel.PublicThread),
     )
 }
 
-pub fn an_unmodelled_thread_type_fails_the_decode_test() {
+pub fn an_unknown_thread_type_is_kept_test() {
   let future =
     "{\"id\":\"40\",\"guild_id\":\"10\",\"parent_id\":\"20\",\"type\":99}"
-  let assert event.Malformed(errors:) =
-    event.dispatch("THREAD_DELETE", payload(future)).outcome
-  assert errors != []
+  assert decoded("THREAD_DELETE", future)
+    == event.ThreadDelete(
+      id: id.from_string("40"),
+      guild_id: id.from_string("10"),
+      parent_id: Some(id.from_string("20")),
+      type_: Error(99),
+    )
 }
 
 pub fn channel_pins_update_tolerates_a_missing_pin_test() {

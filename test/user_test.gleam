@@ -36,7 +36,7 @@ pub fn the_identify_scoped_fields_are_the_current_users_test() {
     )
   assert me.locale == Some("en-US")
   assert me.flags == Some(flags.from_int(64))
-  assert me.premium_type == Some(user.NitroClassic)
+  assert me.premium_type == Some(Ok(user.NitroClassic))
   assert me.user.public_flags == Some(flags.from_int(64))
 }
 
@@ -152,12 +152,12 @@ pub fn premium_type_round_trips_test() {
   ]
   list.each(table, fn(row) {
     let #(wire, variant) = row
-    assert user.premium_type_from_int(wire) == Some(variant)
+    assert user.premium_type_from_int(wire) == Ok(variant)
     assert user.premium_type_to_int(variant) == wire
     assert json.to_string(user.premium_type_to_json(variant)) == int_text(wire)
   })
-  assert user.premium_type_from_int(4) == None
-  assert user.premium_type_from_int(99) == None
+  assert user.premium_type_from_int(4) == Error(4)
+  assert user.premium_type_from_int(99) == Error(99)
 }
 
 fn int_text(value: Int) -> String {
@@ -166,7 +166,7 @@ fn int_text(value: Int) -> String {
 
 pub fn an_unmodelled_premium_type_tolerated_test() {
   let assert Ok(me) = parse_me("{\"id\":\"1\",\"premium_type\":7}")
-  assert me.premium_type == None
+  assert me.premium_type == Some(Error(7))
 }
 
 pub fn avatar_decoration_reads_the_data_key_test() {

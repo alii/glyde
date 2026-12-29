@@ -24,7 +24,7 @@ pub fn link_preview_embed_decodes_test() {
   assert value.title == None
   assert value.description == None
   assert value.color == None
-  assert value.type_ == Some(embed.Link)
+  assert value.type_ == Some(Ok(embed.Link))
   assert value.provider
     == Some(embed.EmbedProvider(
       name: Some("Example"),
@@ -129,7 +129,7 @@ pub fn media_placeholder_fields_decode_test() {
 
 pub fn undocumented_embed_type_tolerated_test() {
   let assert Ok(value) = parse("{\"type\":\"something_new\"}")
-  assert value.type_ == None
+  assert value.type_ == Some(Error("something_new"))
 }
 
 pub fn embed_types_round_trip_test() {
@@ -145,10 +145,10 @@ pub fn embed_types_round_trip_test() {
   ]
   list.each(table, fn(row) {
     let #(text, value) = row
-    assert embed.embed_type_from_string(text) == Some(value)
+    assert embed.embed_type_from_string(text) == Ok(value)
     assert embed.embed_type_to_string(value) == text
   })
-  assert embed.embed_type_from_string("mystery") == None
+  assert embed.embed_type_from_string("mystery") == Error("mystery")
 }
 
 pub fn absent_inline_is_false_test() {
@@ -271,7 +271,7 @@ pub fn an_audio_link_embed_keeps_its_audio_test() {
       "{\"type\":\"audio\",\"flags\":16,\"audio\":{\"url\":\"a.mp3\",\"content_type\":\"audio/mpeg\"}}",
       embed.decoder(),
     )
-  assert received.type_ == Some(embed.Audio)
+  assert received.type_ == Some(Ok(embed.Audio))
   let assert Some(audio) = received.audio
   assert audio.url == Some("a.mp3")
   assert embed.has_flag(received.flags, embed.ContainsExplicitContent)

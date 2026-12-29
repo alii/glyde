@@ -81,7 +81,7 @@ pub fn deleted_reply_target_decodes_rather_than_failing_test() {
     )
   assert value.referenced_message == Null
   assert message.referenced(value) == None
-  assert value.type_ == message.ReplyMessage
+  assert value.type_ == Ok(message.ReplyMessage)
 }
 
 pub fn referenced_collapses_all_three_states_test() {
@@ -121,7 +121,7 @@ pub fn minimal_message_decodes_test() {
   assert value.reactions == []
   assert value.nonce == None
   assert value.webhook_id == None
-  assert value.type_ == message.DefaultMessage
+  assert value.type_ == Ok(message.DefaultMessage)
   assert value.flags == message.no_flags
   assert value.message_reference == None
   assert value.thread == None
@@ -231,19 +231,20 @@ pub fn message_type_round_trips_across_the_whole_range_test() {
     let decoded = message.message_type_from_int(wire)
     case set.contains(holes, wire) {
       True -> {
-        assert decoded == None
+        assert decoded == Error(wire)
       }
       False -> {
-        let assert Some(named) = decoded
+        let assert Ok(named) = decoded
         assert message.message_type_to_int(named) == wire
       }
     }
   })
 }
 
-pub fn unmodelled_message_type_fails_test() {
-  assert message.message_type_from_int(9999) == None
-  let assert Error(_) = parse(msg([#("type", "9999")]))
+pub fn a_message_of_an_unknown_type_still_arrives_test() {
+  assert message.message_type_from_int(9999) == Error(9999)
+  let assert Ok(value) = parse(msg([#("type", "9999")]))
+  assert value.type_ == Error(9999)
 }
 
 pub fn named_message_types_match_the_wire_test() {
@@ -264,7 +265,7 @@ pub fn named_message_types_match_the_wire_test() {
   ]
   list.each(rows, fn(row) {
     let #(wire, expected) = row
-    assert message.message_type_from_int(wire) == Some(expected)
+    assert message.message_type_from_int(wire) == Ok(expected)
     assert message.message_type_to_int(expected) == wire
   })
 }
@@ -364,7 +365,7 @@ pub fn absent_message_reference_type_means_default_test() {
     ])
   assert value.message_reference
     == Some(message.MessageReference(
-      type_: message.DefaultReference,
+      type_: Ok(message.DefaultReference),
       message_id: Some(id.from_string("9")),
       channel_id: Some(id.from_string("2")),
       guild_id: None,
@@ -375,7 +376,7 @@ pub fn forward_reference_decodes_test() {
   let value =
     decode_msg([#("message_reference", "{\"type\":1,\"message_id\":\"9\"}")])
   let assert Some(reference) = value.message_reference
-  assert reference.type_ == message.ForwardReference
+  assert reference.type_ == Ok(message.ForwardReference)
 }
 
 pub fn message_reference_without_a_message_id_decodes_test() {
@@ -394,10 +395,10 @@ pub fn message_reference_type_round_trips_test() {
   let rows = [#(0, message.DefaultReference), #(1, message.ForwardReference)]
   list.each(rows, fn(row) {
     let #(wire, expected) = row
-    assert message.message_reference_type_from_int(wire) == Some(expected)
+    assert message.message_reference_type_from_int(wire) == Ok(expected)
     assert message.message_reference_type_to_int(expected) == wire
   })
-  assert message.message_reference_type_from_int(99) == None
+  assert message.message_reference_type_from_int(99) == Error(99)
 }
 
 pub fn reaction_decodes_test() {
@@ -501,7 +502,7 @@ pub fn mention_channels_decode_test() {
       message.ChannelMention(
         id: id.from_string("5"),
         guild_id: id.from_string("6"),
-        type_: channel.GuildText,
+        type_: Ok(channel.GuildText),
         name: "general",
       ),
     ]
@@ -520,13 +521,13 @@ pub fn sticker_items_decode_test() {
       message.StickerItem(
         id: id.from_string("11"),
         name: "wave",
-        format_type: message.PngSticker,
+        format_type: Ok(message.PngSticker),
       ),
     ]
 }
 
-pub fn unmodelled_mention_and_sticker_discriminators_fail_test() {
-  let assert Error(_) =
+pub fn unknown_mention_and_sticker_kinds_are_kept_test() {
+  let assert Ok(mentioning) =
     parse(
       msg([
         #(
@@ -535,7 +536,7 @@ pub fn unmodelled_mention_and_sticker_discriminators_fail_test() {
         ),
       ]),
     )
-  let assert Error(_) =
+  let assert Ok(stuck) =
     parse(
       msg([
         #(
@@ -544,6 +545,10 @@ pub fn unmodelled_mention_and_sticker_discriminators_fail_test() {
         ),
       ]),
     )
+  let assert [mention] = mentioning.mention_channels
+  assert mention.type_ == Error(99)
+  let assert [sticker] = stuck.sticker_items
+  assert sticker.format_type == Error(99)
 }
 
 pub fn thread_and_position_decode_test() {
@@ -600,8 +605,8 @@ pub fn integer_fields_accept_both_json_number_spellings_test() {
     decode_msg([#("type", "19"), #("flags", "64"), #("position", "4")])
   let decimal =
     decode_msg([#("type", "19.0"), #("flags", "64.0"), #("position", "4.0")])
-  assert plain.type_ == message.ReplyMessage
-  assert decimal.type_ == message.ReplyMessage
+  assert plain.type_ == Ok(message.ReplyMessage)
+  assert decimal.type_ == Ok(message.ReplyMessage)
   assert flags.to_int(decimal.flags) == 64
   assert decimal.position == Some(4)
   assert plain == decimal
@@ -678,11 +683,11 @@ pub fn empty_pin_list_decodes_test() {
 }
 
 pub fn the_standalone_message_codecs_are_wired_to_their_own_ladder_test() {
-  let assert Ok(reply) = json.parse("19", message.message_type_decoder())
+  let assert Ok(Ok(reply)) = json.parse("19", message.message_type_decoder())
   assert reply == message.ReplyMessage
   assert json.to_string(message.message_type_to_json(reply)) == "19"
 
-  let assert Ok(forward) =
+  let assert Ok(Ok(forward)) =
     json.parse("1", message.message_reference_type_decoder())
   assert forward == message.ForwardReference
   assert json.to_string(message.message_reference_type_to_json(forward)) == "1"
@@ -694,18 +699,18 @@ pub fn the_standalone_message_codecs_are_wired_to_their_own_ladder_test() {
 
 pub fn the_standalone_message_codecs_take_a_whole_float_test() {
   assert json.parse("19.0", message.message_type_decoder())
-    == Ok(message.ReplyMessage)
+    == Ok(Ok(message.ReplyMessage))
   assert json.parse("1.0", message.message_reference_type_decoder())
-    == Ok(message.ForwardReference)
+    == Ok(Ok(message.ForwardReference))
   assert json.parse("4.0", flags.decoder()) == Ok(flags.from_int(4))
 
   assert json.parse("19.5", message.message_type_decoder()) |> result.is_error
 }
 
-pub fn an_unmodelled_message_enum_fails_test() {
-  assert json.parse("999", message.message_type_decoder()) |> result.is_error
+pub fn an_unknown_message_enum_is_kept_test() {
+  assert json.parse("999", message.message_type_decoder()) == Ok(Error(999))
   assert json.parse("7", message.message_reference_type_decoder())
-    |> result.is_error
+    == Ok(Error(7))
 }
 
 fn created(payload: message.Draft) -> String {
@@ -992,7 +997,7 @@ pub fn a_received_embed_drops_receive_only_fields_on_send_test() {
         <> "\"image\":{\"url\":\"i\",\"proxy_url\":\"p\",\"height\":10,\"width\":20}}",
       embed.decoder(),
     )
-  assert received.type_ == Some(embed.Rich)
+  assert received.type_ == Some(Ok(embed.Rich))
   assert received.provider == Some(embed.EmbedProvider(Some("YouTube"), None))
   assert json.to_string(embed.to_json(received))
     == "{\"title\":\"t\",\"image\":{\"url\":\"i\"}}"

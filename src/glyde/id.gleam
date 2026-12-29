@@ -3,7 +3,6 @@ import gleam/dynamic/decode.{type Decoder}
 import gleam/int
 import gleam/json.{type Json}
 import gleam/order.{type Order}
-import gleam/result
 import gleam/string
 
 pub opaque type Id(kind) {
@@ -195,10 +194,6 @@ pub fn created_at_ms(id: Id(kind)) -> Result(Int, Nil) {
       Ok(int.bitwise_shift_right(snowflake, timestamp_shift) + discord_epoch_ms)
     _, _ -> Error(Nil)
   }
-}
-
-pub fn created_at_ms_or(id: Id(kind), default default: Int) -> Int {
-  created_at_ms(id) |> result.unwrap(default)
 }
 
 pub const discord_epoch_ms: Int = 1_420_070_400_000

@@ -31,13 +31,13 @@ pub type Guild {
     afk_timeout: Int,
     widget_enabled: Option(Bool),
     widget_channel_id: Option(id.ChannelId),
-    verification_level: Option(VerificationLevel),
-    default_message_notifications: Option(MessageNotificationLevel),
-    explicit_content_filter: Option(ExplicitContentFilterLevel),
+    verification_level: Option(Result(VerificationLevel, Int)),
+    default_message_notifications: Option(Result(MessageNotificationLevel, Int)),
+    explicit_content_filter: Option(Result(ExplicitContentFilterLevel, Int)),
     roles: List(role.Role),
     emojis: List(emoji.GuildEmoji),
     features: List(String),
-    mfa_level: Option(MfaLevel),
+    mfa_level: Option(Result(MfaLevel, Int)),
     application_id: Option(id.ApplicationId),
     system_channel_id: Option(id.ChannelId),
     system_channel_flags: SystemChannelFlags,
@@ -47,14 +47,14 @@ pub type Guild {
     vanity_url_code: Option(String),
     description: Option(String),
     banner: Option(String),
-    premium_tier: Option(PremiumTier),
+    premium_tier: Option(Result(PremiumTier, Int)),
     premium_subscription_count: Option(Int),
     preferred_locale: String,
     public_updates_channel_id: Option(id.ChannelId),
     max_video_channel_users: Option(Int),
     max_stage_video_channel_users: Option(Int),
     counts: Option(ApproximateCounts),
-    nsfw_level: Option(GuildNsfwLevel),
+    nsfw_level: Option(Result(GuildNsfwLevel, Int)),
     premium_progress_bar_enabled: Bool,
     safety_alerts_channel_id: Option(id.ChannelId),
     gateway_create: Option(GatewayCreate),
@@ -184,14 +184,16 @@ pub fn has_feature(features: List(String), feature: String) -> Bool {
   list.contains(features, feature)
 }
 
-pub fn verification_level_from_int(value: Int) -> Option(VerificationLevel) {
+pub fn verification_level_from_int(
+  value: Int,
+) -> Result(VerificationLevel, Int) {
   case value {
-    0 -> Some(NoVerification)
-    1 -> Some(LowVerification)
-    2 -> Some(MediumVerification)
-    3 -> Some(HighVerification)
-    4 -> Some(VeryHighVerification)
-    _ -> None
+    0 -> Ok(NoVerification)
+    1 -> Ok(LowVerification)
+    2 -> Ok(MediumVerification)
+    3 -> Ok(HighVerification)
+    4 -> Ok(VeryHighVerification)
+    unknown -> Error(unknown)
   }
 }
 
@@ -207,11 +209,11 @@ pub fn verification_level_to_int(value: VerificationLevel) -> Int {
 
 pub fn message_notification_level_from_int(
   value: Int,
-) -> Option(MessageNotificationLevel) {
+) -> Result(MessageNotificationLevel, Int) {
   case value {
-    0 -> Some(AllMessages)
-    1 -> Some(OnlyMentions)
-    _ -> None
+    0 -> Ok(AllMessages)
+    1 -> Ok(OnlyMentions)
+    unknown -> Error(unknown)
   }
 }
 
@@ -226,12 +228,12 @@ pub fn message_notification_level_to_int(
 
 pub fn explicit_content_filter_from_int(
   value: Int,
-) -> Option(ExplicitContentFilterLevel) {
+) -> Result(ExplicitContentFilterLevel, Int) {
   case value {
-    0 -> Some(FilterDisabled)
-    1 -> Some(FilterMembersWithoutRoles)
-    2 -> Some(FilterAllMembers)
-    _ -> None
+    0 -> Ok(FilterDisabled)
+    1 -> Ok(FilterMembersWithoutRoles)
+    2 -> Ok(FilterAllMembers)
+    unknown -> Error(unknown)
   }
 }
 
@@ -245,11 +247,11 @@ pub fn explicit_content_filter_to_int(
   }
 }
 
-pub fn mfa_level_from_int(value: Int) -> Option(MfaLevel) {
+pub fn mfa_level_from_int(value: Int) -> Result(MfaLevel, Int) {
   case value {
-    0 -> Some(NoMfa)
-    1 -> Some(ElevatedMfa)
-    _ -> None
+    0 -> Ok(NoMfa)
+    1 -> Ok(ElevatedMfa)
+    unknown -> Error(unknown)
   }
 }
 
@@ -260,13 +262,13 @@ pub fn mfa_level_to_int(value: MfaLevel) -> Int {
   }
 }
 
-pub fn nsfw_level_from_int(value: Int) -> Option(GuildNsfwLevel) {
+pub fn nsfw_level_from_int(value: Int) -> Result(GuildNsfwLevel, Int) {
   case value {
-    0 -> Some(DefaultNsfwLevel)
-    1 -> Some(ExplicitNsfwLevel)
-    2 -> Some(SafeNsfwLevel)
-    3 -> Some(AgeRestrictedNsfwLevel)
-    _ -> None
+    0 -> Ok(DefaultNsfwLevel)
+    1 -> Ok(ExplicitNsfwLevel)
+    2 -> Ok(SafeNsfwLevel)
+    3 -> Ok(AgeRestrictedNsfwLevel)
+    unknown -> Error(unknown)
   }
 }
 
@@ -279,13 +281,13 @@ pub fn nsfw_level_to_int(value: GuildNsfwLevel) -> Int {
   }
 }
 
-pub fn premium_tier_from_int(value: Int) -> Option(PremiumTier) {
+pub fn premium_tier_from_int(value: Int) -> Result(PremiumTier, Int) {
   case value {
-    0 -> Some(NoTier)
-    1 -> Some(Tier1)
-    2 -> Some(Tier2)
-    3 -> Some(Tier3)
-    _ -> None
+    0 -> Ok(NoTier)
+    1 -> Ok(Tier1)
+    2 -> Ok(Tier2)
+    3 -> Ok(Tier3)
+    unknown -> Error(unknown)
   }
 }
 
@@ -374,15 +376,12 @@ pub fn decoder() -> Decoder(Guild) {
     id.decoder(),
   )
   use joined_at <- wire.opt_field("joined_at", decode.string)
-  use large <- wire.opt_field("large", decode.bool)
-  use member_count <- wire.opt_field("member_count", wire.integer())
-  use voice_states <- wire.opt_field(
-    "voice_states",
-    decode.list(voice_state.decoder()),
-  )
-  use members <- wire.opt_field("members", decode.list(member.decoder()))
-  use channels <- wire.opt_field("channels", decode.list(channel.decoder()))
-  use threads <- wire.opt_field("threads", decode.list(channel.decoder()))
+  use large <- wire.flag_field("large", False)
+  use member_count <- wire.int_field("member_count", 0)
+  use voice_states <- wire.list_field("voice_states", voice_state.decoder())
+  use members <- wire.list_field("members", member.decoder())
+  use channels <- wire.list_field("channels", channel.decoder())
+  use threads <- wire.list_field("threads", channel.decoder())
   decode.success(Guild(
     id:,
     name:,
@@ -424,15 +423,17 @@ pub fn decoder() -> Decoder(Guild) {
     nsfw_level:,
     premium_progress_bar_enabled:,
     safety_alerts_channel_id:,
-    gateway_create: gateway_create(
-      joined_at:,
-      large:,
-      member_count:,
-      voice_states:,
-      members:,
-      channels:,
-      threads:,
-    ),
+    gateway_create: option.map(joined_at, fn(joined_at) {
+      GatewayCreate(
+        joined_at:,
+        large:,
+        member_count:,
+        voice_states:,
+        members:,
+        channels:,
+        threads:,
+      )
+    }),
   ))
 }
 
@@ -445,27 +446,6 @@ fn approximate_counts(
       Some(ApproximateCounts(members:, presences:))
     _, _ -> None
   }
-}
-
-fn gateway_create(
-  joined_at joined_at: Option(String),
-  large large: Option(Bool),
-  member_count member_count: Option(Int),
-  voice_states voice_states: Option(List(voice_state.VoiceState)),
-  members members: Option(List(member.GuildMember)),
-  channels channels: Option(List(channel.Channel)),
-  threads threads: Option(List(channel.Channel)),
-) -> Option(GatewayCreate) {
-  use joined_at <- option.map(joined_at)
-  GatewayCreate(
-    joined_at:,
-    large: option.unwrap(large, False),
-    member_count: option.unwrap(member_count, 0),
-    voice_states: option.unwrap(voice_states, []),
-    members: option.unwrap(members, []),
-    channels: option.unwrap(channels, []),
-    threads: option.unwrap(threads, []),
-  )
 }
 
 pub fn maybe_available_decoder() -> Decoder(MaybeAvailableGuild) {

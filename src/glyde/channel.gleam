@@ -1,7 +1,7 @@
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None}
 import glyde/api
 import glyde/field.{type Field, Absent, Present}
 import glyde/flags.{type Flags}
@@ -18,7 +18,7 @@ import glyde/wire
 pub type Channel {
   Channel(
     id: id.ChannelId,
-    type_: ChannelType,
+    type_: Result(ChannelType, Int),
     guild_id: Option(id.GuildId),
     position: Option(Int),
     permission_overwrites: Option(List(PermissionOverwrite)),
@@ -37,12 +37,14 @@ pub type Channel {
     parent_id: Option(id.ChannelId),
     last_pin_timestamp: Option(String),
     rtc_region: Option(String),
-    video_quality_mode: Option(VideoQualityMode),
+    video_quality_mode: Option(Result(VideoQualityMode, Int)),
     message_count: Option(Int),
     member_count: Option(Int),
     thread_metadata: Option(ThreadMetadata),
     member: Option(ThreadMember),
-    default_auto_archive_duration: Option(ThreadAutoArchiveDuration),
+    default_auto_archive_duration: Option(
+      Result(ThreadAutoArchiveDuration, Int),
+    ),
     permissions: Option(permissions.Effective),
     flags: Option(ChannelFlags),
     total_message_sent: Option(Int),
@@ -87,7 +89,7 @@ pub type ThreadAutoArchiveDuration {
 pub type PermissionOverwrite {
   PermissionOverwrite(
     id: id.OverwriteId,
-    type_: OverwriteType,
+    type_: Result(OverwriteType, Int),
     allow: permissions.Permissions,
     deny: permissions.Permissions,
   )
@@ -96,7 +98,7 @@ pub type PermissionOverwrite {
 pub type ThreadMetadata {
   ThreadMetadata(
     archived: Bool,
-    auto_archive_duration: ThreadAutoArchiveDuration,
+    auto_archive_duration: Result(ThreadAutoArchiveDuration, Int),
     archive_timestamp: String,
     locked: Bool,
     invitable: Option(Bool),
@@ -213,29 +215,32 @@ pub type OverwriteTarget {
   MemberTarget(id.UserId)
 }
 
-pub fn overwrite_target(overwrite: PermissionOverwrite) -> OverwriteTarget {
+pub fn overwrite_target(
+  overwrite: PermissionOverwrite,
+) -> Result(OverwriteTarget, Int) {
   case overwrite.type_ {
-    RoleOverwrite -> RoleTarget(id.retag(overwrite.id, to: id.role))
-    MemberOverwrite -> MemberTarget(id.retag(overwrite.id, to: id.user))
+    Ok(RoleOverwrite) -> Ok(RoleTarget(id.retag(overwrite.id, to: id.role)))
+    Ok(MemberOverwrite) -> Ok(MemberTarget(id.retag(overwrite.id, to: id.user)))
+    Error(unknown) -> Error(unknown)
   }
 }
 
-pub fn channel_type_from_int(value: Int) -> Option(ChannelType) {
+pub fn channel_type_from_int(value: Int) -> Result(ChannelType, Int) {
   case value {
-    0 -> Some(GuildText)
-    1 -> Some(Dm)
-    2 -> Some(GuildVoice)
-    3 -> Some(GroupDm)
-    4 -> Some(GuildCategory)
-    5 -> Some(GuildAnnouncement)
-    10 -> Some(AnnouncementThread)
-    11 -> Some(PublicThread)
-    12 -> Some(PrivateThread)
-    13 -> Some(GuildStageVoice)
-    14 -> Some(GuildDirectory)
-    15 -> Some(GuildForum)
-    16 -> Some(GuildMedia)
-    _ -> None
+    0 -> Ok(GuildText)
+    1 -> Ok(Dm)
+    2 -> Ok(GuildVoice)
+    3 -> Ok(GroupDm)
+    4 -> Ok(GuildCategory)
+    5 -> Ok(GuildAnnouncement)
+    10 -> Ok(AnnouncementThread)
+    11 -> Ok(PublicThread)
+    12 -> Ok(PrivateThread)
+    13 -> Ok(GuildStageVoice)
+    14 -> Ok(GuildDirectory)
+    15 -> Ok(GuildForum)
+    16 -> Ok(GuildMedia)
+    unknown -> Error(unknown)
   }
 }
 
@@ -257,7 +262,7 @@ pub fn channel_type_to_int(value: ChannelType) -> Int {
   }
 }
 
-pub fn channel_type_decoder() -> Decoder(Option(ChannelType)) {
+pub fn channel_type_decoder() -> Decoder(Result(ChannelType, Int)) {
   wire.integer() |> decode.map(channel_type_from_int)
 }
 
@@ -265,11 +270,11 @@ pub fn channel_type_to_json(value: ChannelType) -> Json {
   json.int(channel_type_to_int(value))
 }
 
-pub fn overwrite_type_from_int(value: Int) -> Option(OverwriteType) {
+pub fn overwrite_type_from_int(value: Int) -> Result(OverwriteType, Int) {
   case value {
-    0 -> Some(RoleOverwrite)
-    1 -> Some(MemberOverwrite)
-    _ -> None
+    0 -> Ok(RoleOverwrite)
+    1 -> Ok(MemberOverwrite)
+    unknown -> Error(unknown)
   }
 }
 
@@ -280,7 +285,7 @@ pub fn overwrite_type_to_int(value: OverwriteType) -> Int {
   }
 }
 
-pub fn overwrite_type_decoder() -> Decoder(Option(OverwriteType)) {
+pub fn overwrite_type_decoder() -> Decoder(Result(OverwriteType, Int)) {
   wire.integer() |> decode.map(overwrite_type_from_int)
 }
 
@@ -288,11 +293,13 @@ pub fn overwrite_type_to_json(value: OverwriteType) -> Json {
   json.int(overwrite_type_to_int(value))
 }
 
-pub fn video_quality_mode_from_int(value: Int) -> Option(VideoQualityMode) {
+pub fn video_quality_mode_from_int(
+  value: Int,
+) -> Result(VideoQualityMode, Int) {
   case value {
-    1 -> Some(AutoQuality)
-    2 -> Some(FullQuality)
-    _ -> None
+    1 -> Ok(AutoQuality)
+    2 -> Ok(FullQuality)
+    unknown -> Error(unknown)
   }
 }
 
@@ -309,13 +316,13 @@ pub fn video_quality_mode_to_json(value: VideoQualityMode) -> Json {
 
 pub fn auto_archive_duration_from_int(
   value: Int,
-) -> Option(ThreadAutoArchiveDuration) {
+) -> Result(ThreadAutoArchiveDuration, Int) {
   case value {
-    60 -> Some(OneHour)
-    1440 -> Some(OneDay)
-    4320 -> Some(ThreeDays)
-    10_080 -> Some(OneWeek)
-    _ -> None
+    60 -> Ok(OneHour)
+    1440 -> Ok(OneDay)
+    4320 -> Ok(ThreeDays)
+    10_080 -> Ok(OneWeek)
+    unknown -> Error(unknown)
   }
 }
 
@@ -332,24 +339,19 @@ pub fn auto_archive_duration_to_json(value: ThreadAutoArchiveDuration) -> Json {
   json.int(auto_archive_duration_to_int(value))
 }
 
-pub fn permission_overwrite_decoder() -> Decoder(Option(PermissionOverwrite)) {
+pub fn permission_overwrite_decoder() -> Decoder(PermissionOverwrite) {
   use id <- decode.field("id", id.decoder())
   use type_ <- decode.field("type", overwrite_type_decoder())
   use allow <- decode.field("allow", permissions.decoder())
   use deny <- decode.field("deny", permissions.decoder())
-  decode.success(case type_ {
-    Some(type_) -> Some(PermissionOverwrite(id:, type_:, allow:, deny:))
-    None -> None
-  })
+  decode.success(PermissionOverwrite(id:, type_:, allow:, deny:))
 }
 
 pub fn thread_metadata_decoder() -> Decoder(ThreadMetadata) {
   use archived <- wire.flag_field("archived", False)
-  use auto_archive_duration <- wire.type_field(
+  use auto_archive_duration <- wire.kind_field(
     "auto_archive_duration",
     auto_archive_duration_from_int,
-    OneDay,
-    "ThreadAutoArchiveDuration",
   )
   use archive_timestamp <- wire.string_field("archive_timestamp", "")
   use locked <- wire.flag_field("locked", False)
@@ -376,17 +378,12 @@ pub fn thread_member_decoder() -> Decoder(ThreadMember) {
 
 pub fn decoder() -> Decoder(Channel) {
   use id <- decode.field("id", id.decoder())
-  use type_ <- wire.type_field(
-    "type",
-    channel_type_from_int,
-    GuildText,
-    "ChannelType",
-  )
+  use type_ <- wire.kind_field("type", channel_type_from_int)
   use guild_id <- wire.opt_field("guild_id", id.decoder())
   use position <- wire.opt_field("position", wire.integer())
   use permission_overwrites <- wire.opt_field(
     "permission_overwrites",
-    decode.list(permission_overwrite_decoder()) |> decode.map(option.values),
+    decode.list(permission_overwrite_decoder()),
   )
   use name <- wire.opt_field("name", decode.string)
   use topic <- wire.opt_field("topic", decode.string)
@@ -514,7 +511,7 @@ pub type ChannelConversion {
 pub opaque type OverwriteBody {
   OverwriteBody(
     id: id.OverwriteId,
-    type_: OverwriteType,
+    type_: Result(OverwriteType, Int),
     allow: Permissions,
     deny: Permissions,
   )
@@ -523,7 +520,7 @@ pub opaque type OverwriteBody {
 pub fn role_overwrite(role: id.RoleId) -> OverwriteBody {
   OverwriteBody(
     id: id.retag(role, to: id.overwrite),
-    type_: RoleOverwrite,
+    type_: Ok(RoleOverwrite),
     allow: permissions.none(),
     deny: permissions.none(),
   )
@@ -532,7 +529,7 @@ pub fn role_overwrite(role: id.RoleId) -> OverwriteBody {
 pub fn member_overwrite(user: id.UserId) -> OverwriteBody {
   OverwriteBody(
     id: id.retag(user, to: id.overwrite),
-    type_: MemberOverwrite,
+    type_: Ok(MemberOverwrite),
     allow: permissions.none(),
     deny: permissions.none(),
   )
@@ -569,7 +566,7 @@ pub fn overwrite_permissions_body(payload: OverwriteBody) -> Body {
 
 fn overwrite_fields(payload: OverwriteBody) -> List(#(String, Json)) {
   [
-    #("type", overwrite_type_to_json(payload.type_)),
+    #("type", wire.kind_json(payload.type_, overwrite_type_to_int)),
     #("allow", permissions.to_json(payload.allow)),
     #("deny", permissions.to_json(payload.deny)),
   ]

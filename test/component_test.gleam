@@ -131,11 +131,11 @@ pub fn button_style_round_trips_test() {
   ]
   list.each(styles, fn(row) {
     let #(wire, style) = row
-    assert component.button_style_from_int(wire) == Some(style)
+    assert component.button_style_from_int(wire) == Ok(style)
     assert component.button_style_to_int(style) == wire
   })
-  assert component.button_style_from_int(0) == None
-  assert component.button_style_from_int(99) == None
+  assert component.button_style_from_int(0) == Error(0)
+  assert component.button_style_from_int(99) == Error(99)
 }
 
 pub fn action_row_nests_test() {
@@ -237,16 +237,19 @@ pub fn channel_select_carries_its_channel_types_test() {
     )
   assert kind
     == ChannelSelect(
-      channel_types: [channel.GuildText, channel.GuildVoice],
+      channel_types: [Ok(channel.GuildText), Ok(channel.GuildVoice)],
       default_channels: [id.from_string("9")],
     )
 }
 
-pub fn unmodelled_channel_type_in_a_select_is_filtered_test() {
+pub fn unknown_channel_type_in_a_select_is_kept_test() {
   let assert Ok(SelectMenu(kind:, ..)) =
     parse_child("{\"type\":8,\"custom_id\":\"c\",\"channel_types\":[99,0]}")
   assert kind
-    == ChannelSelect(channel_types: [channel.GuildText], default_channels: [])
+    == ChannelSelect(
+      channel_types: [Error(99), Ok(channel.GuildText)],
+      default_channels: [],
+    )
 }
 
 pub fn unknown_default_value_type_is_an_error_test() {
@@ -296,10 +299,10 @@ pub fn the_component_type_table_round_trips_test() {
   ]
   list.each(table, fn(row) {
     let #(wire, kind) = row
-    assert component.component_type_from_int(wire) == Some(kind)
+    assert component.component_type_from_int(wire) == Ok(kind)
     assert component.component_type_to_int(kind) == wire
   })
-  assert component.component_type_from_int(27) == None
+  assert component.component_type_from_int(27) == Error(27)
 }
 
 pub fn component_type_matches_the_wire_test() {
@@ -449,7 +452,7 @@ pub fn channel_select_encodes_its_types_test() {
   let value =
     component.select(
       "pick",
-      ChannelSelect(channel_types: [channel.GuildText], default_channels: [
+      ChannelSelect(channel_types: [Ok(channel.GuildText)], default_channels: [
         id.from_string("9"),
       ]),
     )
@@ -481,14 +484,14 @@ pub fn decode_encode_round_trip_test() {
 }
 
 pub fn the_standalone_button_style_codecs_are_wired_together_test() {
-  let assert Ok(Some(style)) = json.parse("4", component.button_style_decoder())
+  let assert Ok(Ok(style)) = json.parse("4", component.button_style_decoder())
   assert style == DangerButton
   assert json.to_string(component.button_style_to_json(style)) == "4"
 
   assert json.parse("4.0", component.button_style_decoder())
-    == Ok(Some(DangerButton))
+    == Ok(Ok(DangerButton))
 
-  assert json.parse("9", component.button_style_decoder()) == Ok(None)
+  assert json.parse("9", component.button_style_decoder()) == Ok(Error(9))
 }
 
 pub fn a_text_display_round_trips_test() {

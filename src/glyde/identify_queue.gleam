@@ -106,7 +106,7 @@ pub fn wake_after(queue: Queue, now_ms now_ms: Int) -> Option(Int) {
   |> list.filter_map(fn(bucket) {
     case bucket.waiting {
       [] -> Error(Nil)
-      [_, ..] -> Ok(option.unwrap(next_free(bucket), now_ms))
+      [_, ..] -> Ok(next_free(bucket, now_ms))
     }
   })
   |> list.reduce(int.min)
@@ -214,11 +214,11 @@ fn ready(phase: Phase, now_ms: Int) -> Bool {
   }
 }
 
-fn next_free(bucket: Bucket) -> Option(Int) {
+fn next_free(bucket: Bucket, now_ms: Int) -> Int {
   case bucket.phase {
-    Fresh -> None
-    Holding(granted_at_ms:, ..) -> Some(granted_at_ms + hold_ms)
-    Free(free_at_ms:) -> Some(free_at_ms)
+    Fresh -> now_ms
+    Holding(granted_at_ms:, ..) -> granted_at_ms + hold_ms
+    Free(free_at_ms:) -> free_at_ms
   }
 }
 

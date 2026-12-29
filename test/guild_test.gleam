@@ -65,12 +65,12 @@ pub fn decodes_a_rest_guild_test() {
       "{\"id\":\"197038439483310086\",\"name\":\"Discord Testers\",\"icon\":\"f64c482b807da4f539cff778d174971c\",\"description\":\"The official place\",\"splash\":null,\"discovery_splash\":null,\"features\":[\"COMMUNITY\",\"NEWS\",\"VANITY_URL\"],\"emojis\":[],\"banner\":\"9b6439a7de04f1d26af92f84ac9e1e4a\",\"owner_id\":\"73193882359173120\",\"application_id\":null,\"region\":null,\"afk_channel_id\":null,\"afk_timeout\":300,\"system_channel_id\":null,\"widget_enabled\":true,\"widget_channel_id\":null,\"verification_level\":3,\"roles\":[],\"default_message_notifications\":1,\"mfa_level\":1,\"explicit_content_filter\":2,\"max_presences\":40000,\"max_members\":250000,\"vanity_url_code\":\"discord-testers\",\"premium_tier\":3,\"premium_subscription_count\":33,\"system_channel_flags\":0,\"preferred_locale\":\"en-US\",\"rules_channel_id\":\"441688182833020939\",\"public_updates_channel_id\":\"281283303326089216\",\"safety_alerts_channel_id\":\"281283303326089216\",\"nsfw_level\":0,\"premium_progress_bar_enabled\":false}",
     )
   assert server.name == "Discord Testers"
-  assert server.verification_level == Some(guild.HighVerification)
-  assert server.default_message_notifications == Some(guild.OnlyMentions)
-  assert server.explicit_content_filter == Some(guild.FilterAllMembers)
-  assert server.mfa_level == Some(guild.ElevatedMfa)
-  assert server.premium_tier == Some(guild.Tier3)
-  assert server.nsfw_level == Some(guild.DefaultNsfwLevel)
+  assert server.verification_level == Some(Ok(guild.HighVerification))
+  assert server.default_message_notifications == Some(Ok(guild.OnlyMentions))
+  assert server.explicit_content_filter == Some(Ok(guild.FilterAllMembers))
+  assert server.mfa_level == Some(Ok(guild.ElevatedMfa))
+  assert server.premium_tier == Some(Ok(guild.Tier3))
+  assert server.nsfw_level == Some(Ok(guild.DefaultNsfwLevel))
   assert server.premium_subscription_count == Some(33)
   assert server.max_presences == Some(40_000)
   assert server.widget_enabled == Some(True)
@@ -196,34 +196,32 @@ pub fn verification_level_round_trips_test() {
   ]
   list.each(cases, fn(pair) {
     let #(wire, variant) = pair
-    assert guild.verification_level_from_int(wire) == Some(variant)
+    assert guild.verification_level_from_int(wire) == Ok(variant)
     assert guild.verification_level_to_int(variant) == wire
   })
-  assert guild.verification_level_from_int(9) == None
+  assert guild.verification_level_from_int(9) == Error(9)
 }
 
 pub fn message_notification_level_round_trips_test() {
-  assert guild.message_notification_level_from_int(0) == Some(guild.AllMessages)
-  assert guild.message_notification_level_from_int(1)
-    == Some(guild.OnlyMentions)
-  assert guild.message_notification_level_from_int(4) == None
+  assert guild.message_notification_level_from_int(0) == Ok(guild.AllMessages)
+  assert guild.message_notification_level_from_int(1) == Ok(guild.OnlyMentions)
+  assert guild.message_notification_level_from_int(4) == Error(4)
   assert guild.message_notification_level_to_int(guild.OnlyMentions) == 1
 }
 
 pub fn explicit_content_filter_round_trips_test() {
-  assert guild.explicit_content_filter_from_int(0) == Some(guild.FilterDisabled)
+  assert guild.explicit_content_filter_from_int(0) == Ok(guild.FilterDisabled)
   assert guild.explicit_content_filter_from_int(1)
-    == Some(guild.FilterMembersWithoutRoles)
-  assert guild.explicit_content_filter_from_int(2)
-    == Some(guild.FilterAllMembers)
-  assert guild.explicit_content_filter_from_int(8) == None
+    == Ok(guild.FilterMembersWithoutRoles)
+  assert guild.explicit_content_filter_from_int(2) == Ok(guild.FilterAllMembers)
+  assert guild.explicit_content_filter_from_int(8) == Error(8)
   assert guild.explicit_content_filter_to_int(guild.FilterAllMembers) == 2
 }
 
 pub fn mfa_level_round_trips_test() {
-  assert guild.mfa_level_from_int(0) == Some(guild.NoMfa)
-  assert guild.mfa_level_from_int(1) == Some(guild.ElevatedMfa)
-  assert guild.mfa_level_from_int(5) == None
+  assert guild.mfa_level_from_int(0) == Ok(guild.NoMfa)
+  assert guild.mfa_level_from_int(1) == Ok(guild.ElevatedMfa)
+  assert guild.mfa_level_from_int(5) == Error(5)
   assert guild.mfa_level_to_int(guild.ElevatedMfa) == 1
 }
 
@@ -236,10 +234,10 @@ pub fn nsfw_level_round_trips_test() {
   ]
   list.each(cases, fn(pair) {
     let #(wire, variant) = pair
-    assert guild.nsfw_level_from_int(wire) == Some(variant)
+    assert guild.nsfw_level_from_int(wire) == Ok(variant)
     assert guild.nsfw_level_to_int(variant) == wire
   })
-  assert guild.nsfw_level_from_int(7) == None
+  assert guild.nsfw_level_from_int(7) == Error(7)
 }
 
 pub fn premium_tier_round_trips_test() {
@@ -251,10 +249,10 @@ pub fn premium_tier_round_trips_test() {
   ]
   list.each(cases, fn(pair) {
     let #(wire, variant) = pair
-    assert guild.premium_tier_from_int(wire) == Some(variant)
+    assert guild.premium_tier_from_int(wire) == Ok(variant)
     assert guild.premium_tier_to_int(variant) == wire
   })
-  assert guild.premium_tier_from_int(4) == None
+  assert guild.premium_tier_from_int(4) == Error(4)
 }
 
 pub fn an_unmodelled_enum_value_does_not_fail_the_guild_test() {
@@ -262,10 +260,10 @@ pub fn an_unmodelled_enum_value_does_not_fail_the_guild_test() {
     parse(
       "{\"id\":\"2\",\"owner_id\":\"3\",\"verification_level\":9,\"nsfw_level\":7,\"premium_tier\":4,\"mfa_level\":5}",
     )
-  assert future.verification_level == None
-  assert future.nsfw_level == None
-  assert future.premium_tier == None
-  assert future.mfa_level == None
+  assert future.verification_level == Some(Error(9))
+  assert future.nsfw_level == Some(Error(7))
+  assert future.premium_tier == Some(Error(4))
+  assert future.mfa_level == Some(Error(5))
 }
 
 pub fn system_channel_flags_name_all_six_bits_test() {
@@ -384,7 +382,7 @@ pub fn a_whole_number_written_as_a_float_still_decodes_test() {
     )
   assert server.afk_timeout == 60
   assert server.max_members == Some(250_000)
-  assert server.premium_tier == Some(guild.Tier2)
+  assert server.premium_tier == Some(Ok(guild.Tier2))
 }
 
 pub fn a_ban_can_delete_nothing_test() {

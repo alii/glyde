@@ -31,14 +31,14 @@ pub fn channel_type_round_trips_every_value_test() {
   ]
   list.each(known, fn(row) {
     let #(wire, variant) = row
-    assert channel.channel_type_from_int(wire) == Some(variant)
+    assert channel.channel_type_from_int(wire) == Ok(variant)
     assert channel.channel_type_to_int(variant) == wire
   })
 }
 
-pub fn unmodelled_channel_types_are_none_test() {
+pub fn unknown_channel_types_keep_their_number_test() {
   list.each([6, 7, 8, 9, 17, 99], fn(wire) {
-    assert channel.channel_type_from_int(wire) == None
+    assert channel.channel_type_from_int(wire) == Error(wire)
   })
 }
 
@@ -50,7 +50,7 @@ pub fn channel_type_encodes_as_its_number_test() {
 pub fn decodes_a_channel_with_only_id_and_type_test() {
   let assert Ok(found) = parse("{\"id\":\"41771983423143937\",\"type\":11}")
   assert id.to_string(found.id) == "41771983423143937"
-  assert found.type_ == channel.PublicThread
+  assert found.type_ == Ok(channel.PublicThread)
   assert found.name == None
   assert found.guild_id == None
   assert found.permission_overwrites == None
@@ -59,14 +59,16 @@ pub fn decodes_a_channel_with_only_id_and_type_test() {
 pub fn decodes_a_thread_delete_payload_test() {
   let assert Ok(found) =
     parse("{\"id\":\"3\",\"guild_id\":\"1\",\"parent_id\":\"2\",\"type\":11}")
-  assert found.type_ == channel.PublicThread
+  assert found.type_ == Ok(channel.PublicThread)
   assert option.map(found.parent_id, id.to_string) == Some("2")
   assert option.map(found.guild_id, id.to_string) == Some("1")
   assert found.name == None
 }
 
-pub fn an_unmodelled_type_fails_the_decode_test() {
-  let assert Error(_) = parse("{\"id\":\"1\",\"type\":99,\"name\":\"lobby\"}")
+pub fn an_unknown_type_does_not_fail_the_channel_test() {
+  let assert Ok(found) = parse("{\"id\":\"1\",\"type\":99,\"name\":\"lobby\"}")
+  assert found.type_ == Error(99)
+  assert found.name == Some("lobby")
 }
 
 pub fn decodes_a_full_guild_text_channel_test() {
@@ -74,7 +76,7 @@ pub fn decodes_a_full_guild_text_channel_test() {
     parse(
       "{\"id\":\"41771983423143937\",\"type\":0,\"guild_id\":\"41771983423143937\",\"position\":6,\"permission_overwrites\":[],\"name\":\"general\",\"topic\":\"24/7 chat\",\"nsfw\":true,\"last_message_id\":\"155117677105512449\",\"rate_limit_per_user\":2,\"parent_id\":\"399942396007890945\",\"last_pin_timestamp\":\"2021-01-01T00:00:00+00:00\",\"flags\":0,\"default_thread_rate_limit_per_user\":10}",
     )
-  assert found.type_ == channel.GuildText
+  assert found.type_ == Ok(channel.GuildText)
   assert found.position == Some(6)
   assert found.permission_overwrites == Some([])
   assert found.name == Some("general")
@@ -107,7 +109,7 @@ pub fn whole_numbers_written_as_floats_decode_test() {
     parse(
       "{\"id\":\"1\",\"type\":2.0,\"position\":6.0,\"bitrate\":64000.0,\"user_limit\":0.0,\"rate_limit_per_user\":0.0,\"message_count\":3.0,\"member_count\":2.0,\"total_message_sent\":9.0,\"flags\":2.0}",
     )
-  assert found.type_ == channel.GuildVoice
+  assert found.type_ == Ok(channel.GuildVoice)
   assert found.position == Some(6)
   assert found.bitrate == Some(64_000)
   assert found.user_limit == Some(0)
@@ -123,11 +125,11 @@ pub fn decodes_a_voice_channel_test() {
     parse(
       "{\"id\":\"155101607195836416\",\"type\":2,\"guild_id\":\"41771983423143937\",\"name\":\"ROCKET CHEESE\",\"bitrate\":64000,\"user_limit\":0,\"rtc_region\":null,\"video_quality_mode\":2}",
     )
-  assert found.type_ == channel.GuildVoice
+  assert found.type_ == Ok(channel.GuildVoice)
   assert found.bitrate == Some(64_000)
   assert found.user_limit == Some(0)
   assert found.rtc_region == None
-  assert found.video_quality_mode == Some(channel.FullQuality)
+  assert found.video_quality_mode == Some(Ok(channel.FullQuality))
 }
 
 pub fn decodes_a_group_dm_test() {
@@ -135,7 +137,8 @@ pub fn decodes_a_group_dm_test() {
     parse(
       "{\"id\":\"319674150115710528\",\"type\":3,\"name\":\"Some test channel\",\"icon\":null,\"owner_id\":\"82198810841029120\",\"application_id\":\"82198898841029120\",\"managed\":true,\"recipients\":[{\"id\":\"82198898848560232\",\"username\":\"test\"}]}",
     )
-  assert channel.is_dm(found.type_) == True
+  let assert Ok(kind) = found.type_
+  assert channel.is_dm(kind) == True
   assert option.map(found.owner_id, id.to_string) == Some("82198810841029120")
   assert found.managed == Some(True)
   let assert Some([who]) = found.recipients
@@ -147,10 +150,11 @@ pub fn decodes_a_thread_with_its_metadata_test() {
     parse(
       "{\"id\":\"41771983423143937\",\"type\":11,\"guild_id\":\"41771983423143937\",\"parent_id\":\"41771983423143937\",\"owner_id\":\"41771983423143937\",\"name\":\"don't buy dota-2\",\"message_count\":1,\"member_count\":5,\"total_message_sent\":1,\"rate_limit_per_user\":2,\"thread_metadata\":{\"archived\":false,\"auto_archive_duration\":1440,\"archive_timestamp\":\"2021-04-12T23:40:39.855793+00:00\",\"locked\":false},\"newly_created\":true}",
     )
-  assert channel.is_thread(found.type_) == True
+  let assert Ok(kind) = found.type_
+  assert channel.is_thread(kind) == True
   let assert Some(meta) = found.thread_metadata
   assert meta.archived == False
-  assert meta.auto_archive_duration == channel.OneDay
+  assert meta.auto_archive_duration == Ok(channel.OneDay)
   assert meta.archive_timestamp == "2021-04-12T23:40:39.855793+00:00"
   assert meta.locked == False
   assert meta.invitable == None
@@ -194,20 +198,22 @@ pub fn auto_archive_duration_is_a_minute_value_test() {
   ]
   list.each(known, fn(row) {
     let #(minutes, variant) = row
-    assert channel.auto_archive_duration_from_int(minutes) == Some(variant)
+    assert channel.auto_archive_duration_from_int(minutes) == Ok(variant)
     assert channel.auto_archive_duration_to_int(variant) == minutes
   })
   list.each([0, 1, 2, 3], fn(ordinal) {
-    assert channel.auto_archive_duration_from_int(ordinal) == None
+    assert channel.auto_archive_duration_from_int(ordinal) == Error(ordinal)
   })
 }
 
-pub fn thread_metadata_rejects_unmodelled_duration_test() {
-  let assert Error(_) =
+pub fn thread_metadata_keeps_an_unknown_duration_test() {
+  let assert Ok(kept) =
     json.parse(
       "{\"archived\":false,\"auto_archive_duration\":9999,\"archive_timestamp\":\"2021-01-01T00:00:00+00:00\",\"locked\":false}",
       channel.thread_metadata_decoder(),
     )
+  assert kept.auto_archive_duration == Error(9999)
+
   let assert Error(_) =
     json.parse(
       "{\"archive_timestamp\":\"2021-01-01T00:00:00+00:00\"}",
@@ -221,59 +227,64 @@ pub fn decodes_permission_overwrites_test() {
       "{\"id\":\"1\",\"type\":0,\"permission_overwrites\":[{\"id\":\"41771983423143936\",\"type\":0,\"allow\":\"1024\",\"deny\":\"2048\"},{\"id\":\"80351110224678912\",\"type\":1,\"allow\":\"0\",\"deny\":\"0\"}]}",
     )
   let assert Some([role_rule, member_rule]) = found.permission_overwrites
-  assert role_rule.type_ == channel.RoleOverwrite
+  assert role_rule.type_ == Ok(channel.RoleOverwrite)
   assert permissions.contains(role_rule.allow, permissions.ViewChannel) == True
   assert permissions.contains(role_rule.deny, permissions.SendMessages) == True
-  assert member_rule.type_ == channel.MemberOverwrite
+  assert member_rule.type_ == Ok(channel.MemberOverwrite)
 }
 
 pub fn overwrite_accessors_answer_for_one_type_only_test() {
   let role_rule =
     channel.PermissionOverwrite(
       id: id.from_string("1"),
-      type_: channel.RoleOverwrite,
+      type_: Ok(channel.RoleOverwrite),
       allow: permissions.none(),
       deny: permissions.none(),
     )
   let member_rule =
-    channel.PermissionOverwrite(..role_rule, type_: channel.MemberOverwrite)
+    channel.PermissionOverwrite(..role_rule, type_: Ok(channel.MemberOverwrite))
 
   assert channel.overwrite_target(role_rule)
-    == channel.RoleTarget(id.from_string("1"))
+    == Ok(channel.RoleTarget(id.from_string("1")))
   assert channel.overwrite_target(member_rule)
-    == channel.MemberTarget(id.from_string("1"))
+    == Ok(channel.MemberTarget(id.from_string("1")))
 }
 
-pub fn an_unmodelled_overwrite_type_is_filtered_test() {
+pub fn an_unknown_overwrite_type_goes_back_out_unchanged_test() {
   let assert Ok(found) =
     parse(
       "{\"id\":\"1\",\"type\":0,\"permission_overwrites\":[{\"id\":\"9\",\"type\":9,\"allow\":\"0\",\"deny\":\"0\"},{\"id\":\"7\",\"type\":0,\"allow\":\"0\",\"deny\":\"0\"}]}",
     )
-  let assert Some([kept]) = found.permission_overwrites
-  assert kept.type_ == channel.RoleOverwrite
-  assert id.to_string(kept.id) == "7"
+  let assert Some([unknown, known]) = found.permission_overwrites
+  assert known.type_ == Ok(channel.RoleOverwrite)
+  assert unknown.type_ == Error(9)
+  assert channel.overwrite_target(unknown) == Error(9)
+  assert json.to_string(
+      channel.overwrite_body_to_json(channel.overwrite_from(unknown)),
+    )
+    == "{\"id\":\"9\",\"type\":9,\"allow\":\"0\",\"deny\":\"0\"}"
 }
 
 pub fn overwrite_round_trips_through_json_test() {
   let text =
     "{\"id\":\"41771983423143936\",\"type\":0,\"allow\":\"1024\",\"deny\":\"2048\"}"
-  let assert Ok(Some(overwrite)) =
+  let assert Ok(overwrite) =
     json.parse(text, channel.permission_overwrite_decoder())
   let body = channel.overwrite_from(overwrite)
   assert json.to_string(channel.overwrite_body_to_json(body)) == text
 }
 
 pub fn overwrite_type_round_trips_test() {
-  assert channel.overwrite_type_from_int(0) == Some(channel.RoleOverwrite)
-  assert channel.overwrite_type_from_int(1) == Some(channel.MemberOverwrite)
-  assert channel.overwrite_type_from_int(7) == None
+  assert channel.overwrite_type_from_int(0) == Ok(channel.RoleOverwrite)
+  assert channel.overwrite_type_from_int(1) == Ok(channel.MemberOverwrite)
+  assert channel.overwrite_type_from_int(7) == Error(7)
 }
 
 pub fn video_quality_mode_round_trips_test() {
-  assert channel.video_quality_mode_from_int(1) == Some(channel.AutoQuality)
-  assert channel.video_quality_mode_from_int(2) == Some(channel.FullQuality)
-  assert channel.video_quality_mode_from_int(3) == None
-  assert channel.video_quality_mode_from_int(0) == None
+  assert channel.video_quality_mode_from_int(1) == Ok(channel.AutoQuality)
+  assert channel.video_quality_mode_from_int(2) == Ok(channel.FullQuality)
+  assert channel.video_quality_mode_from_int(3) == Error(3)
+  assert channel.video_quality_mode_from_int(0) == Error(0)
 }
 
 pub fn interaction_resolved_permissions_decode_test() {
@@ -346,23 +357,24 @@ pub fn predicates_test() {
   let every = [0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16]
 
   list.each(every, fn(type_) {
-    let found = of(type_)
-    assert channel.is_thread(found.type_) == list.contains(threads, type_)
-    assert channel.is_dm(found.type_) == list.contains(dms, type_)
-    assert channel.is_textable(found.type_) == list.contains(textable, type_)
-    assert channel.is_voice(found.type_) == list.contains(voice, type_)
-    assert channel.is_thread_only(found.type_)
-      == list.contains(thread_only, type_)
+    let assert Ok(kind) = of(type_).type_
+    assert channel.is_thread(kind) == list.contains(threads, type_)
+    assert channel.is_dm(kind) == list.contains(dms, type_)
+    assert channel.is_textable(kind) == list.contains(textable, type_)
+    assert channel.is_voice(kind) == list.contains(voice, type_)
+    assert channel.is_thread_only(kind) == list.contains(thread_only, type_)
   })
 }
 
 pub fn forum_and_media_are_not_textable_test() {
   let assert Ok(forum) = parse("{\"id\":\"1\",\"type\":15}")
   let assert Ok(media) = parse("{\"id\":\"1\",\"type\":16}")
-  assert channel.is_textable(forum.type_) == False
-  assert channel.is_textable(media.type_) == False
-  assert channel.is_thread_only(forum.type_) == True
-  assert channel.is_thread_only(media.type_) == True
+  let assert Ok(forum) = forum.type_
+  let assert Ok(media) = media.type_
+  assert channel.is_textable(forum) == False
+  assert channel.is_textable(media) == False
+  assert channel.is_thread_only(forum) == True
+  assert channel.is_thread_only(media) == True
 }
 
 pub fn thread_list_decodes_has_more_test() {
@@ -694,7 +706,7 @@ pub fn a_decoded_overwrite_goes_back_out_unchanged_test() {
   let read =
     channel.PermissionOverwrite(
       id: id.from_string("42"),
-      type_: channel.MemberOverwrite,
+      type_: Ok(channel.MemberOverwrite),
       allow: permissions.new([permissions.ViewChannel]),
       deny: permissions.new([permissions.SendMessages]),
     )
@@ -707,7 +719,7 @@ pub fn a_decoded_overwrite_goes_back_out_unchanged_test() {
 
   let role =
     channel.overwrite_from(
-      channel.PermissionOverwrite(..read, type_: channel.RoleOverwrite),
+      channel.PermissionOverwrite(..read, type_: Ok(channel.RoleOverwrite)),
     )
 
   assert json.to_string(channel.overwrite_body_to_json(role))

@@ -145,17 +145,16 @@ fn deliver(handlers: Name(Event), inbox: List(Event)) -> List(Event) {
   case inbox {
     [] -> []
     [event, ..rest] -> {
-      let send = fn() { process.send(process.named_subject(handlers), event) }
-      case rescue(send) {
+      case post(handlers, event) {
         Ok(Nil) -> deliver(handlers, rest)
-        Error(_) -> inbox
+        Error(Nil) -> inbox
       }
     }
   }
 }
 
-@external(erlang, "glyde_transport_ffi", "rescue")
-fn rescue(attempt: fn() -> a) -> Result(a, String)
+@external(erlang, "glyde_runtime_ffi", "post")
+fn post(name: Name(message), message: message) -> Result(Nil, Nil)
 
 fn once(state: State) -> State {
   let io = client.state(state.driver)

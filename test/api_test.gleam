@@ -1401,16 +1401,12 @@ pub fn a_message_knows_when_it_was_created_test() {
 
   list.each(cases, fn(row) {
     let #(text, expected) = row
-    assert id.created_at_ms_or(
-        id.from_string(text),
-        default: id.discord_epoch_ms,
-      )
-      == expected
+    assert id.created_at_ms(id.from_string(text)) == Ok(expected)
   })
 }
 
 pub fn deleting_a_message_is_bucketed_by_its_age_test() {
-  let born = id.created_at_ms_or(message_id(), default: id.discord_epoch_ms)
+  let assert Ok(born) = id.created_at_ms(message_id())
   let deleting = rest.route(message.delete_id_call(channel_id(), message_id()))
   let editing =
     rest.route(message.edit_id_call(

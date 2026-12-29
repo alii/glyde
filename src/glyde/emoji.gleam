@@ -41,9 +41,10 @@ pub fn decoder() -> Decoder(Emoji) {
   use emoji_id <- wire.opt_field("id", id.decoder())
   use name <- wire.opt_field("name", decode.string)
   use animated <- wire.flag_field("animated", False)
-  decode.success(case emoji_id {
-    Some(emoji_id) -> Custom(id: emoji_id, name:, animated:)
-    None -> Unicode(name: option.unwrap(name, ""))
+  decode.success(case emoji_id, name {
+    Some(emoji_id), name -> Custom(id: emoji_id, name:, animated:)
+    None, Some(name) -> Unicode(name:)
+    None, None -> Unicode(name: "")
   })
 }
 

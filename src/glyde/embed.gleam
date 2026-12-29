@@ -11,7 +11,7 @@ import glyde/wire
 pub type Embed {
   Embed(
     title: Option(String),
-    type_: Option(EmbedType),
+    type_: Option(Result(EmbedType, String)),
     description: Option(String),
     url: Option(String),
     timestamp: Option(String),
@@ -41,19 +41,19 @@ pub type EmbedType {
   ComponentEmbed
 }
 
-pub fn embed_type_from_string(value: String) -> Option(EmbedType) {
+pub fn embed_type_from_string(value: String) -> Result(EmbedType, String) {
   case value {
-    "rich" -> Some(Rich)
-    "image" -> Some(Image)
-    "video" -> Some(Video)
-    "audio" -> Some(Audio)
-    "gifv" -> Some(Gifv)
-    "article" -> Some(Article)
-    "link" -> Some(Link)
-    "poll_result" -> Some(PollResult)
-    "auto_moderation_message" -> Some(AutoModerationMessage)
-    "components" -> Some(ComponentEmbed)
-    _ -> None
+    "rich" -> Ok(Rich)
+    "image" -> Ok(Image)
+    "video" -> Ok(Video)
+    "audio" -> Ok(Audio)
+    "gifv" -> Ok(Gifv)
+    "article" -> Ok(Article)
+    "link" -> Ok(Link)
+    "poll_result" -> Ok(PollResult)
+    "auto_moderation_message" -> Ok(AutoModerationMessage)
+    "components" -> Ok(ComponentEmbed)
+    unknown -> Error(unknown)
   }
 }
 
@@ -72,7 +72,7 @@ pub fn embed_type_to_string(value: EmbedType) -> String {
   }
 }
 
-pub fn embed_type_decoder() -> Decoder(Option(EmbedType)) {
+pub fn embed_type_decoder() -> Decoder(Result(EmbedType, String)) {
   decode.string |> decode.map(embed_type_from_string)
 }
 
@@ -317,7 +317,7 @@ fn field_to_json(field: EmbedField) -> Json {
 
 pub fn decoder() -> Decoder(Embed) {
   use title <- wire.opt_field("title", decode.string)
-  use type_ <- wire.defaulted_field("type", embed_type_decoder(), None)
+  use type_ <- wire.opt_field("type", embed_type_decoder())
   use description <- wire.opt_field("description", decode.string)
   use url <- wire.opt_field("url", decode.string)
   use timestamp <- wire.opt_field("timestamp", decode.string)

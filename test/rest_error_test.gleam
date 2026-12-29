@@ -256,20 +256,22 @@ pub fn path_token_dead_table_test() {
   assert error.is_path_token_dead(read(401, [], "not json")) == False
 }
 
-fn class_table() -> List(#(error.ErrorCode, error.CodeClass)) {
+fn class_table() -> List(
+  #(error.ErrorCode, Result(error.CodeClass, error.ErrorCode)),
+) {
   [
-    #(error.invalid_authentication_token, error.TokenFatal),
-    #(error.invalid_webhook_token, error.PathTokenDead),
-    #(error.unknown_interaction, error.PathTokenDead),
-    #(error.missing_permissions, error.Forbidden),
-    #(error.unknown_message, error.Gone),
-    #(error.slowmode_rate_limit, error.ResourceRateLimited),
-    #(error.api_resource_overloaded, error.Transient),
-    #(error.invalid_form_body, error.BadRequest),
-    #(error.too_old_to_bulk_delete, error.BadRequest),
-    #(error.automod_blocked, error.Moderation),
-    #(error.general_error, error.UnknownClass),
-    #(error.code_from_int(999_999), error.UnknownClass),
+    #(error.invalid_authentication_token, Ok(error.TokenFatal)),
+    #(error.invalid_webhook_token, Ok(error.PathTokenDead)),
+    #(error.unknown_interaction, Ok(error.PathTokenDead)),
+    #(error.missing_permissions, Ok(error.Forbidden)),
+    #(error.unknown_message, Ok(error.Gone)),
+    #(error.slowmode_rate_limit, Ok(error.ResourceRateLimited)),
+    #(error.api_resource_overloaded, Ok(error.Transient)),
+    #(error.invalid_form_body, Ok(error.BadRequest)),
+    #(error.too_old_to_bulk_delete, Ok(error.BadRequest)),
+    #(error.automod_blocked, Ok(error.Moderation)),
+    #(error.general_error, Error(error.general_error)),
+    #(error.code_from_int(999_999), Error(error.code_from_int(999_999))),
   ]
 }
 
@@ -287,7 +289,7 @@ pub fn every_named_code_has_a_class_test() {
     case code == error.general_error {
       True -> Nil
       False -> {
-        assert #(value, error.classify(code)) != #(value, error.UnknownClass)
+        assert #(value, error.classify(code)) != #(value, Error(code))
       }
     }
   })
@@ -420,6 +422,7 @@ pub fn cloudflare_ban_test() {
       status: 429,
       content_type: Some("text/html"),
       body: "error code: 1015",
+      error: json.UnexpectedByte("0x65"),
     )
   assert error.retry_advice(subject) == error.DoNotRetry
   assert error.counts_as_invalid_request(subject) == True
@@ -432,25 +435,25 @@ pub fn oauth_body_test() {
   assert read(400, [], body)
     == error.OAuth(
       status: 400,
-      error: error.InvalidRequest,
+      error: Ok(error.InvalidRequest),
       description: Some("Invalid \"code\" in request."),
     )
 }
 
 pub fn oauth_body_without_description_test() {
   assert read(400, [], "{\"error\":\"invalid_grant\"}")
-    == error.OAuth(status: 400, error: error.InvalidGrant, description: None)
+    == error.OAuth(
+      status: 400,
+      error: Ok(error.InvalidGrant),
+      description: None,
+    )
 }
 
 pub fn an_unknown_oauth_error_keeps_its_name_test() {
   let subject = read(400, [], "{\"error\":\"slow_down\"}")
 
   assert subject
-    == error.OAuth(
-      status: 400,
-      error: error.UnknownOAuthError("slow_down"),
-      description: None,
-    )
+    == error.OAuth(status: 400, error: Error("slow_down"), description: None)
   assert error.is_token_fatal(subject) == False
 }
 
@@ -488,8 +491,15 @@ pub fn opaque_table_test() {
       _ -> Some(content_type)
     }
 
-    assert #(name, read(status, headers, body))
-      == #(name, error.Opaque(status:, content_type: expected_type, body:))
+    let assert error.Opaque(
+      status: read_status,
+      content_type: read_type,
+      body: read_body,
+      ..,
+    ) = read(status, headers, body)
+
+    assert #(name, read_status, read_type, read_body)
+      == #(name, status, expected_type, body)
   })
 }
 
@@ -641,7 +651,8 @@ pub fn describe_reads_every_variant_test() {
     )
     == "OAuth refused: invalid_grant, bad code"
 
-  assert said(429, [], "<html>go away</html>") == "unreadable 429 from Discord"
+  assert said(429, [], "<html>go away</html>")
+    == "unreadable 429 from Discord: unexpected byte 0x3C"
 
   assert error.describe(error.not_text(status: 502, headers: [], bytes: 12))
     == "a 502 from Discord of 12 bytes that were not text"

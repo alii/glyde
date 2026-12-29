@@ -33,7 +33,7 @@ pub type CurrentUser {
     user: User,
     locale: Option(String),
     flags: Option(UserFlags),
-    premium_type: Option(PremiumType),
+    premium_type: Option(Result(PremiumType, Int)),
     mfa_enabled: Bool,
     verified: Option(Bool),
     email: Option(String),
@@ -92,13 +92,13 @@ pub type PremiumType {
   NitroBasic
 }
 
-pub fn premium_type_from_int(value: Int) -> Option(PremiumType) {
+pub fn premium_type_from_int(value: Int) -> Result(PremiumType, Int) {
   case value {
-    0 -> Some(NoPremium)
-    1 -> Some(NitroClassic)
-    2 -> Some(Nitro)
-    3 -> Some(NitroBasic)
-    _ -> None
+    0 -> Ok(NoPremium)
+    1 -> Ok(NitroClassic)
+    2 -> Ok(Nitro)
+    3 -> Ok(NitroBasic)
+    unknown -> Error(unknown)
   }
 }
 
