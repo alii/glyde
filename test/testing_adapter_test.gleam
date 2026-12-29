@@ -8,7 +8,6 @@ import glyde/gateway/close
 import glyde/gateway/frame
 import glyde/testing/adapter
 
-/// The driver glyde ships passes its own conformance suite.
 pub fn client_conforms_test() {
   let failures =
     adapter.run_all(adapter.over_client())
@@ -31,8 +30,6 @@ pub fn every_scenario_ran_test() {
     ]
 }
 
-/// A driver that answers its own close with the connection the shard moved on
-/// to, not the one the socket was opened with.
 pub fn fabricated_conn_is_caught_test() {
   let broken =
     adapter.Adapter(..adapter.over_client(), feed: fn(bot, input) {
@@ -45,7 +42,6 @@ pub fn fabricated_conn_is_caught_test() {
   assert diverged(adapter.run(scenario("self-close echo"), broken))
 }
 
-/// A driver whose timer wrapper treats a zero delay as nothing to arm.
 pub fn dropped_zero_delay_arm_is_caught_test() {
   let broken =
     adapter.Adapter(..adapter.over_client(), start: fn(setup: adapter.Setup) {
@@ -66,8 +62,6 @@ pub fn dropped_zero_delay_arm_is_caught_test() {
   assert diverged(adapter.run(scenario("lost ArmTimer"), broken))
 }
 
-/// A driver that invents a stamp instead of echoing the one it was armed with,
-/// turning every late firing into a real one.
 pub fn invented_stamp_is_caught_test() {
   let broken =
     adapter.Adapter(..adapter.over_client(), feed: fn(bot, input) {
@@ -107,11 +101,8 @@ fn diverged(report: adapter.Report) -> Bool {
   }
 }
 
-/// A beat the world cannot play names the beat rather than picking apart the
-/// acts, and carries both traces so the acts that went missing are readable.
 pub fn mis_ordered_beat_is_unplayable_test() {
   let lost_arm = scenario("lost ArmTimer")
-  // `Connects` before anything has dialled: the first dial waits on a timer.
   let mis_ordered = adapter.Scenario(..lost_arm, beats: [adapter.Connects])
 
   let report = adapter.run(mis_ordered, adapter.over_client())
@@ -125,14 +116,9 @@ pub fn mis_ordered_beat_is_unplayable_test() {
     ])
   assert report.scenario.expect == lost_arm.expect
 
-  // The dial the trace stops short of is in the report, not left to be guessed.
   assert string.contains(adapter.describe(report), "  wanted 4: Dialled(")
 }
 
-/// An adapter that wires its own transport instead of passing the scripted one
-/// through records nothing, so the first `Connects` has no socket to open. The
-/// report must not send its author after a script glyde ships and they cannot
-/// edit, and must show the acts their adapter never produced.
 pub fn silent_transport_is_not_the_script_s_fault_test() {
   let deaf =
     adapter.Adapter(..adapter.over_client(), start: fn(setup: adapter.Setup) {
@@ -149,13 +135,11 @@ pub fn silent_transport_is_not_the_script_s_fault_test() {
   assert beat == adapter.Connects
   assert trace == []
   assert report.scenario.expect == scenario("self-close echo").expect
-  // The zero-delay arm and the dial it never made, which is the whole finding.
   assert string.contains(text, "  wanted 3: Armed(Reconnect, 0)")
   assert string.contains(text, "  wanted 4: Dialled(")
   assert !string.contains(text, "SCRIPT")
 }
 
-/// The recorder keeps opcodes, never frames, so a token cannot reach a trace.
 pub fn traces_carry_no_token_test() {
   let world =
     adapter.recorder().send(
@@ -169,9 +153,6 @@ pub fn traces_carry_no_token_test() {
   assert adapter.acts(world) == [adapter.Wrote(adapter.SentIdentify)]
 }
 
-/// The act is named by the opcode the frame was built with, never by reading
-/// the text back: `Outbound` is opaque, so a body that disagrees with its
-/// opcode cannot be built.
 pub fn acts_are_named_by_the_frames_own_opcode_test() {
   let world =
     adapter.recorder().send(
@@ -190,7 +171,6 @@ pub fn blank_world_is_empty_test() {
   assert world.closing == None
 }
 
-/// `saw` splits `Reconnecting` out because the delay is the part that matters.
 pub fn reconnecting_records_its_delay_test() {
   let world =
     adapter.saw(
@@ -205,8 +185,6 @@ pub fn reconnecting_records_its_delay_test() {
   assert adapter.acts(world) == [adapter.Reconnecting(577, True)]
 }
 
-/// `saw` splits `Halted` out too: a scenario has to be able to tell the host
-/// asking to stop from Discord refusing the token for good.
 pub fn halted_records_which_ending_it_was_test() {
   let assert Ok(fleet) = gateway.sharding(index: 0, count: 1)
   let refused = gateway.Fatal(reason: close.BadToken, shard: fleet)

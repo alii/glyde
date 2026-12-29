@@ -1,0 +1,12 @@
+{
+	"used": [
+		{
+			"files": [
+				"src/glyde.gleam",
+				"src/glyde/*.gleam",
+				"src/glyde/{event,gateway,rest,testing,transport,websocket}/**"
+			],
+			"by": "These are glyde's public modules, so apps that install it use them"
+		}
+	]
+}

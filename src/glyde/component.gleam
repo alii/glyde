@@ -1,47 +1,99 @@
-//// Message components: action rows, buttons and select menus.
-////
-//// Two positions, two types. A `Component` is a top-level entry on a message:
-//// today only an action row. A `RowChild` is what sits inside a row: a button,
-//// a select menu. Discord answers 400 to a row nested in a row and to a button
-//// at top level, and neither is a value that can be built here.
-////
-//// Types 1, 2, 3, 5, 6, 7 and 8 are modelled. Everything else is dropped from
-//// the list on decode, so another bot's Components V2 message does not sink
-//// your MESSAGE_CREATE.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import glyde/attachment.{type Dimensions}
 import glyde/channel
 import glyde/emoji
-import glyde/field.{Present}
+import glyde/field.{type Field, Present}
 import glyde/id
 import glyde/wire
 
-/// A top-level entry in a message's `components`. A component type this build
-/// does not model is dropped from the list on decode.
 pub type Component {
-  /// Type 1. Holds up to five buttons, or exactly one select menu.
-  ActionRow(
-    /// Discord's per-component sequence number, not a snowflake.
+  ActionRow(id: Option(Int), components: List(RowChild))
+
+  Section(id: Option(Int), texts: List(SectionText), accessory: Accessory)
+
+  TextDisplay(id: Option(Int), content: String)
+
+  MediaGallery(id: Option(Int), items: List(GalleryItem))
+
+  File(
     id: Option(Int),
-    components: List(RowChild),
+    file: Media,
+    spoiler: Bool,
+    name: Option(String),
+    size: Option(Int),
+  )
+
+  Separator(id: Option(Int), divider: Bool, spacing: Spacing)
+
+  Container(
+    id: Option(Int),
+    components: List(Component),
+    accent_color: Option(Int),
+    spoiler: Bool,
+  )
+
+  Collapsible(id: Option(Int), items: List(CollapsibleItem))
+}
+
+pub type SectionText {
+  SectionText(id: Option(Int), content: String)
+}
+
+pub type Accessory {
+  Thumbnail(
+    id: Option(Int),
+    media: Media,
+    description: Option(String),
+    spoiler: Bool,
+    size: ThumbnailSize,
+  )
+  Control(RowChild)
+}
+
+pub type ThumbnailSize {
+  LargeResponsive
+  Large
+  MediumResponsive
+  Medium
+  Small
+}
+
+pub type Media {
+  Media(
+    url: String,
+    proxy_url: Option(String),
+    dimensions: Option(Dimensions),
+    content_type: Option(String),
+    attachment_id: Option(id.AttachmentId),
   )
 }
 
-/// What an action row holds. Never a row: Discord answers 400 to a nested one,
-/// and never a Components V2 element, which is top level. A child type this
-/// build does not model is dropped from the row on decode.
+pub type GalleryItem {
+  GalleryItem(media: Media, description: Option(String), spoiler: Bool)
+}
+
+pub type Spacing {
+  SmallSpacing
+  LargeSpacing
+}
+
+pub type CollapsibleItem {
+  CollapsibleItem(
+    label: String,
+    description: Option(String),
+    expanded: Bool,
+    components: List(Component),
+  )
+}
+
 pub type RowChild {
-  /// Type 2. What it says is in `kind`: a premium button takes its label from
-  /// the SKU, and the other two need one of their own.
   Button(id: Option(Int), kind: ButtonKind, disabled: Bool)
 
-  /// Types 3, 5, 6, 7 and 8. `kind` is the discriminator.
   SelectMenu(
     id: Option(Int),
-    /// 1 to 100 characters, chosen by you.
     custom_id: String,
     kind: SelectKind,
     placeholder: Option(String),
@@ -49,42 +101,70 @@ pub type RowChild {
     max_values: Option(Int),
     disabled: Bool,
   )
+
+  OverflowMenu(id: Option(Int), groups: List(MenuGroup))
 }
 
-/// Discord's `type` number, the one field both positions carry. Types 9 to 23
-/// are Components V2, unmodelled, and a value this build has no name for
-/// decodes as `None`.
+pub type MenuGroup {
+  MenuGroup(label: Option(String), items: List(MenuItem))
+}
+
+pub type MenuItem {
+  MenuItem(
+    id: Option(Int),
+    kind: MenuItemKind,
+    label: String,
+    description: Option(String),
+    emoji: Option(emoji.Emoji),
+    disabled: Bool,
+  )
+}
+
+pub type MenuItemKind {
+  MenuAction(custom_id: String)
+  MenuDanger(custom_id: String)
+  MenuLink(url: String)
+}
+
 pub type ComponentType {
   ActionRowType
   ButtonType
   StringSelectType
-  /// A modal's text input, one per action row.
   TextInputType
   UserSelectType
   RoleSelectType
   MentionableSelectType
   ChannelSelectType
+  SectionType
+  TextDisplayType
+  ThumbnailType
+  MediaGalleryType
+  FileType
+  SeparatorType
+  ContainerType
+  LabelType
+  FileUploadType
+  RadioGroupType
+  CheckboxGroupType
+  CheckboxType
+  CollapsibleType
+  OverflowMenuType
+  MenuActionItemType
+  ColorPickerType
 }
 
-/// A link button with a `custom_id` is a 400, so each kind carries only the
-/// fields its style allows. Styles 5 and 6 are the link and premium buttons.
 pub type ButtonKind {
   ActionButton(custom_id: String, style: ButtonStyle, label: ButtonLabel)
   LinkButton(url: String, label: ButtonLabel)
-  /// Discord supplies the label from the SKU, so this one takes none.
   PremiumButton(sku_id: id.SkuId)
 }
 
-/// Discord needs a button to say something, so "no label and no emoji" is not
-/// a state to have. Text is max 80 characters.
 pub type ButtonLabel {
   Text(String)
   Icon(emoji.Emoji)
   TextAndIcon(String, emoji.Emoji)
 }
 
-/// A style this build has no name for decodes as `None`, so an action button
-/// carrying one is dropped from its row.
 pub type ButtonStyle {
   PrimaryButton
   SecondaryButton
@@ -93,24 +173,16 @@ pub type ButtonStyle {
 }
 
 pub type SelectKind {
-  /// Type 3. Carries 1 to 25 options.
   StringSelect(options: List(SelectOption))
-  /// Type 5.
   UserSelect(default_users: List(id.UserId))
-  /// Type 6.
   RoleSelect(default_roles: List(id.RoleId))
-  /// Type 7. Resolves to users and roles together.
   MentionableSelect(default_values: List(MentionableDefault))
-  /// Type 8.
   ChannelSelect(
-    /// Empty means every channel type is offered.
     channel_types: List(channel.ChannelType),
     default_channels: List(id.ChannelId),
   )
 }
 
-/// A pre-selected entry on a mentionable select. A channel is not one of the
-/// two things a mentionable menu picks, so it is not a value here.
 pub type MentionableDefault {
   MentionUser(id.UserId)
   MentionRole(id.RoleId)
@@ -118,9 +190,7 @@ pub type MentionableDefault {
 
 pub type SelectOption {
   SelectOption(
-    /// Max 100 characters, shown to the user.
     label: String,
-    /// Max 100 characters, sent back to you on click.
     value: String,
     description: Option(String),
     emoji: Option(emoji.Emoji),
@@ -128,17 +198,12 @@ pub type SelectOption {
   )
 }
 
-/// A pre-selected entry on an entity select, tagged so id and kind agree.
-/// This is the wire shape: the `SelectKind` variants each hold only the ids
-/// their menu accepts, and rebuild these on the way out.
 type DefaultValue {
   DefaultUser(id: id.UserId)
   DefaultRole(id: id.RoleId)
   DefaultChannel(id: id.ChannelId)
 }
 
-/// `PrimaryButton` is our default, not Discord's: the API requires a style and
-/// has none of its own. Change it with a record update.
 pub fn button(custom_id custom_id: String, label label: String) -> RowChild {
   Button(
     id: None,
@@ -147,12 +212,10 @@ pub fn button(custom_id custom_id: String, label label: String) -> RowChild {
   )
 }
 
-/// Opens a url, and sends no interaction.
 pub fn link_button(url url: String, label label: String) -> RowChild {
   Button(id: None, kind: LinkButton(url:, label: Text(label)), disabled: False)
 }
 
-/// A premium upsell. Discord supplies the label from the SKU.
 pub fn premium_button(sku_id: id.SkuId) -> RowChild {
   Button(id: None, kind: PremiumButton(sku_id:), disabled: False)
 }
@@ -173,9 +236,107 @@ pub fn option(label label: String, value value: String) -> SelectOption {
   SelectOption(label:, value:, description: None, emoji: None, default: False)
 }
 
-/// Pack loose children into action rows: five buttons to a row, a whole row
-/// per select menu, order preserved. A row and a Components V2 element are top
-/// level, so they are not inputs here: append them to what this returns.
+pub fn text(content: String) -> Component {
+  TextDisplay(id: None, content:)
+}
+
+pub fn section(
+  texts: List(String),
+  accessory accessory: Accessory,
+) -> Component {
+  Section(
+    id: None,
+    texts: list.map(texts, SectionText(id: None, content: _)),
+    accessory:,
+  )
+}
+
+pub fn thumbnail(url: String) -> Accessory {
+  Thumbnail(
+    id: None,
+    media: media(url),
+    description: None,
+    spoiler: False,
+    size: LargeResponsive,
+  )
+}
+
+pub fn gallery(urls: List(String)) -> Component {
+  MediaGallery(
+    id: None,
+    items: list.map(urls, fn(url) {
+      GalleryItem(media: media(url), description: None, spoiler: False)
+    }),
+  )
+}
+
+pub fn file(filename: String) -> Component {
+  File(
+    id: None,
+    file: media("attachment://" <> filename),
+    spoiler: False,
+    name: None,
+    size: None,
+  )
+}
+
+pub fn separator() -> Component {
+  Separator(id: None, divider: True, spacing: SmallSpacing)
+}
+
+pub fn container(components: List(Component)) -> Component {
+  Container(id: None, components:, accent_color: None, spoiler: False)
+}
+
+pub fn accent_color(component: Component, rgb: Int) -> Component {
+  case component {
+    Container(..) -> Container(..component, accent_color: Some(rgb))
+    ActionRow(..)
+    | Section(..)
+    | TextDisplay(..)
+    | MediaGallery(..)
+    | File(..)
+    | Separator(..)
+    | Collapsible(..) -> component
+  }
+}
+
+pub fn collapsible(items: List(CollapsibleItem)) -> Component {
+  Collapsible(id: None, items:)
+}
+
+pub fn collapsible_item(
+  label label: String,
+  components components: List(Component),
+) -> CollapsibleItem {
+  CollapsibleItem(label:, description: None, expanded: False, components:)
+}
+
+pub fn media(url: String) -> Media {
+  Media(
+    url:,
+    proxy_url: None,
+    dimensions: None,
+    content_type: None,
+    attachment_id: None,
+  )
+}
+
+pub fn overflow_menu(items: List(MenuItem)) -> RowChild {
+  OverflowMenu(id: None, groups: [MenuGroup(label: None, items:)])
+}
+
+pub fn menu_item(label label: String, kind kind: MenuItemKind) -> MenuItem {
+  MenuItem(
+    id: None,
+    kind:,
+    label:,
+    description: None,
+    emoji: None,
+    disabled: False,
+  )
+}
+
 pub fn rows(children: List(RowChild)) -> List(Component) {
   let #(packed, pending) = pack(children, [], [])
   list.reverse(flush(pending, packed))
@@ -191,8 +352,7 @@ fn pack(
 
     [child, ..rest] ->
       case child {
-        // Discord takes five buttons to a row.
-        Button(..) -> {
+        Button(..) | OverflowMenu(..) -> {
           let pending_reversed = [child, ..pending_reversed]
           case list.length(pending_reversed) {
             5 -> pack(rest, [], [row(pending_reversed), ..done_reversed])
@@ -200,7 +360,6 @@ fn pack(
           }
         }
 
-        // A select menu takes a whole row.
         SelectMenu(..) ->
           pack(rest, [], [
             row([child]),
@@ -234,6 +393,22 @@ pub fn component_type_from_int(value: Int) -> Option(ComponentType) {
     6 -> Some(RoleSelectType)
     7 -> Some(MentionableSelectType)
     8 -> Some(ChannelSelectType)
+    9 -> Some(SectionType)
+    10 -> Some(TextDisplayType)
+    11 -> Some(ThumbnailType)
+    12 -> Some(MediaGalleryType)
+    13 -> Some(FileType)
+    14 -> Some(SeparatorType)
+    17 -> Some(ContainerType)
+    18 -> Some(LabelType)
+    19 -> Some(FileUploadType)
+    21 -> Some(RadioGroupType)
+    22 -> Some(CheckboxGroupType)
+    23 -> Some(CheckboxType)
+    24 -> Some(CollapsibleType)
+    25 -> Some(OverflowMenuType)
+    26 -> Some(MenuActionItemType)
+    28 -> Some(ColorPickerType)
     _ -> None
   }
 }
@@ -248,23 +423,74 @@ pub fn component_type_to_int(value: ComponentType) -> Int {
     RoleSelectType -> 6
     MentionableSelectType -> 7
     ChannelSelectType -> 8
+    SectionType -> 9
+    TextDisplayType -> 10
+    ThumbnailType -> 11
+    MediaGalleryType -> 12
+    FileType -> 13
+    SeparatorType -> 14
+    ContainerType -> 17
+    LabelType -> 18
+    FileUploadType -> 19
+    RadioGroupType -> 21
+    CheckboxGroupType -> 22
+    CheckboxType -> 23
+    CollapsibleType -> 24
+    OverflowMenuType -> 25
+    MenuActionItemType -> 26
+    ColorPickerType -> 28
   }
 }
 
 pub fn component_type(component: Component) -> ComponentType {
   case component {
     ActionRow(..) -> ActionRowType
+    Section(..) -> SectionType
+    TextDisplay(..) -> TextDisplayType
+    MediaGallery(..) -> MediaGalleryType
+    File(..) -> FileType
+    Separator(..) -> SeparatorType
+    Container(..) -> ContainerType
+    Collapsible(..) -> CollapsibleType
   }
+}
+
+pub fn needs_v2(components: List(Component)) -> Bool {
+  list.any(components, fn(component) {
+    case component {
+      ActionRow(components:, ..) ->
+        list.any(components, fn(child) {
+          case child {
+            OverflowMenu(..) -> True
+            Button(..) | SelectMenu(..) -> False
+          }
+        })
+      Section(..)
+      | TextDisplay(..)
+      | MediaGallery(..)
+      | File(..)
+      | Separator(..)
+      | Container(..)
+      | Collapsible(..) -> True
+    }
+  })
 }
 
 pub fn row_child_type(child: RowChild) -> ComponentType {
   case child {
     Button(..) -> ButtonType
-    SelectMenu(kind: StringSelect(..), ..) -> StringSelectType
-    SelectMenu(kind: UserSelect(..), ..) -> UserSelectType
-    SelectMenu(kind: RoleSelect(..), ..) -> RoleSelectType
-    SelectMenu(kind: MentionableSelect(..), ..) -> MentionableSelectType
-    SelectMenu(kind: ChannelSelect(..), ..) -> ChannelSelectType
+    SelectMenu(kind:, ..) -> select_type(kind)
+    OverflowMenu(..) -> OverflowMenuType
+  }
+}
+
+pub fn select_type(kind: SelectKind) -> ComponentType {
+  case kind {
+    StringSelect(..) -> StringSelectType
+    UserSelect(..) -> UserSelectType
+    RoleSelect(..) -> RoleSelectType
+    MentionableSelect(..) -> MentionableSelectType
+    ChannelSelect(..) -> ChannelSelectType
   }
 }
 
@@ -295,9 +521,6 @@ pub fn button_style_to_json(value: ButtonStyle) -> Json {
   json.int(button_style_to_int(value))
 }
 
-/// A button with neither is a 400 from Discord and not a payload it sends, so
-/// there is no `ButtonLabel` for it and the caller degrades instead. Inventing
-/// an empty label would add a `"label":""` the payload never carried.
 fn button_label(
   label: Option(String),
   icon: Option(emoji.Emoji),
@@ -310,8 +533,6 @@ fn button_label(
   }
 }
 
-/// Link buttons are style 5 and premium buttons style 6, whatever the
-/// `ButtonStyle` set says.
 fn button_kind_style(kind: ButtonKind) -> Int {
   case kind {
     ActionButton(style:, ..) -> button_style_to_int(style)
@@ -320,25 +541,175 @@ fn button_kind_style(kind: ButtonKind) -> Int {
   }
 }
 
-/// A top-level component that is not an action row is dropped: `None` here,
-/// filtered by `wire.known_list_field` at the call site. A button at top
-/// level is a 400 on the way back out, so it is not decoded into one either.
 pub fn decoder() -> Decoder(Option(Component)) {
   use type_ <- decode.field("type", wire.integer())
+  use id <- wire.opt_field("id", wire.integer())
   case component_type_from_int(type_) {
     Some(ActionRowType) -> {
-      use id <- wire.opt_field("id", wire.integer())
       use components <- wire.known_list_field("components", row_child_decoder())
       decode.success(Some(ActionRow(id:, components:)))
+    }
+
+    Some(SectionType) -> {
+      use texts <- wire.known_list_field("components", section_text_decoder())
+      use accessory <- decode.field("accessory", accessory_decoder())
+      decode.success(option.map(accessory, Section(id:, texts:, accessory: _)))
+    }
+
+    Some(TextDisplayType) -> {
+      use content <- wire.string_field("content", "")
+      decode.success(Some(TextDisplay(id:, content:)))
+    }
+
+    Some(MediaGalleryType) -> {
+      use items <- wire.list_field("items", gallery_item_decoder())
+      decode.success(Some(MediaGallery(id:, items:)))
+    }
+
+    Some(FileType) -> {
+      use file <- decode.field("file", media_decoder())
+      use spoiler <- wire.flag_field("spoiler", False)
+      use name <- wire.opt_field("name", decode.string)
+      use size <- wire.opt_field("size", wire.integer())
+      decode.success(Some(File(id:, file:, spoiler:, name:, size:)))
+    }
+
+    Some(SeparatorType) -> {
+      use divider <- wire.flag_field("divider", True)
+      use spacing <- wire.int_field("spacing", 1)
+      let spacing = case spacing {
+        2 -> LargeSpacing
+        _ -> SmallSpacing
+      }
+      decode.success(Some(Separator(id:, divider:, spacing:)))
+    }
+
+    Some(ContainerType) -> {
+      use components <- wire.known_list_field("components", decoder())
+      use accent_color <- wire.opt_field("accent_color", wire.integer())
+      use spoiler <- wire.flag_field("spoiler", False)
+      decode.success(Some(Container(id:, components:, accent_color:, spoiler:)))
+    }
+
+    Some(CollapsibleType) -> {
+      use items <- wire.list_field("items", collapsible_item_decoder())
+      decode.success(Some(Collapsible(id:, items:)))
     }
 
     _ -> decode.success(None)
   }
 }
 
-/// A child that is not a button or a select menu is dropped from its row.
-/// That covers a text input, a nested row, and a button whose fields cannot
-/// build a `ButtonKind` this side would send back.
+fn section_text_decoder() -> Decoder(Option(SectionText)) {
+  use type_ <- decode.field("type", wire.integer())
+  use id <- wire.opt_field("id", wire.integer())
+  use content <- wire.string_field("content", "")
+  decode.success(case component_type_from_int(type_) {
+    Some(TextDisplayType) -> Some(SectionText(id:, content:))
+    _ -> None
+  })
+}
+
+fn accessory_decoder() -> Decoder(Option(Accessory)) {
+  use type_ <- decode.field("type", wire.integer())
+  case component_type_from_int(type_) {
+    Some(ThumbnailType) -> {
+      use id <- wire.opt_field("id", wire.integer())
+      use media <- decode.field("media", media_decoder())
+      use description <- wire.opt_field("description", decode.string)
+      use spoiler <- wire.flag_field("spoiler", False)
+      use size <- wire.enum_field("size", thumbnail_size_from_int)
+      decode.success(
+        Some(Thumbnail(id:, media:, description:, spoiler:, size:)),
+      )
+    }
+    _ -> row_child_decoder() |> decode.map(option.map(_, Control))
+  }
+}
+
+fn thumbnail_size_from_int(value: Int) -> ThumbnailSize {
+  case value {
+    1 -> Large
+    2 -> MediumResponsive
+    3 -> Medium
+    4 -> Small
+    _ -> LargeResponsive
+  }
+}
+
+fn thumbnail_size_to_int(value: ThumbnailSize) -> Int {
+  case value {
+    LargeResponsive -> 0
+    Large -> 1
+    MediumResponsive -> 2
+    Medium -> 3
+    Small -> 4
+  }
+}
+
+fn media_decoder() -> Decoder(Media) {
+  use url <- decode.field("url", decode.string)
+  use proxy_url <- wire.opt_field("proxy_url", decode.string)
+  use dimensions <- attachment.dimensions_field
+  use content_type <- wire.opt_field("content_type", decode.string)
+  use attachment_id <- wire.opt_field("attachment_id", id.decoder())
+  decode.success(Media(
+    url:,
+    proxy_url:,
+    dimensions:,
+    content_type:,
+    attachment_id:,
+  ))
+}
+
+fn gallery_item_decoder() -> Decoder(GalleryItem) {
+  use media <- decode.field("media", media_decoder())
+  use description <- wire.opt_field("description", decode.string)
+  use spoiler <- wire.flag_field("spoiler", False)
+  decode.success(GalleryItem(media:, description:, spoiler:))
+}
+
+fn collapsible_item_decoder() -> Decoder(CollapsibleItem) {
+  use label <- wire.string_field("label", "")
+  use description <- wire.opt_field("description", decode.string)
+  use expanded <- wire.flag_field("expanded", False)
+  use components <- wire.known_list_field("components", decoder())
+  decode.success(CollapsibleItem(label:, description:, expanded:, components:))
+}
+
+fn menu_group_decoder() -> Decoder(MenuGroup) {
+  use label <- wire.opt_field("label", decode.string)
+  use items <- wire.known_list_field("components", menu_item_decoder())
+  decode.success(MenuGroup(label:, items:))
+}
+
+fn menu_item_decoder() -> Decoder(Option(MenuItem)) {
+  use id <- wire.opt_field("id", wire.integer())
+  use style <- wire.int_field("style", 1)
+  use custom_id <- wire.opt_field("custom_id", decode.string)
+  use url <- wire.opt_field("url", decode.string)
+  use label <- wire.string_field("label", "")
+  use description <- wire.opt_field("description", decode.string)
+  use emoji <- wire.opt_field("emoji", emoji.decoder())
+  use disabled <- wire.flag_field("disabled", False)
+  let kind = case style, custom_id, url {
+    1, Some(custom_id), _ -> Some(MenuAction(custom_id:))
+    2, Some(custom_id), _ -> Some(MenuDanger(custom_id:))
+    3, _, Some(url) -> Some(MenuLink(url:))
+    _, _, _ -> None
+  }
+  decode.success(
+    option.map(kind, MenuItem(
+      id:,
+      kind: _,
+      label:,
+      description:,
+      emoji:,
+      disabled:,
+    )),
+  )
+}
+
 pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
   use type_ <- decode.field("type", wire.integer())
   case component_type_from_int(type_) {
@@ -352,11 +723,6 @@ pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
       use url <- wire.opt_field("url", decode.string)
       use sku_id <- wire.opt_field("sku_id", id.decoder())
       let says = button_label(label, emoji)
-      // Every kind here is one Discord would take back. A link with no url, a
-      // premium button with no sku, an action button with no custom_id, a
-      // button that says nothing, an action button whose style this build
-      // cannot name: none of those has a kind to build, so the child is
-      // dropped rather than rebuilt into a button that cannot be sent.
       let kind = case style, url, sku_id, custom_id, says {
         5, Some(url), _, _, Ok(says) -> Some(LinkButton(url:, label: says))
         6, _, Some(sku_id), _, _ -> Some(PremiumButton(sku_id:))
@@ -381,8 +747,13 @@ pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
     | Some(ChannelSelectType) as declared ->
       select_menu_decoder(declared) |> decode.map(Some)
 
-    // A text input, a row inside a row, or a type this build has no name for.
-    Some(ActionRowType) | Some(TextInputType) | None -> decode.success(None)
+    Some(OverflowMenuType) -> {
+      use id <- wire.opt_field("id", wire.integer())
+      use groups <- wire.list_field("groups", menu_group_decoder())
+      decode.success(Some(OverflowMenu(id:, groups:)))
+    }
+
+    _ -> decode.success(None)
   }
 }
 
@@ -402,9 +773,6 @@ fn select_menu_decoder(declared: Option(ComponentType)) -> Decoder(RowChild) {
   use min_values <- wire.opt_field("min_values", wire.integer())
   use max_values <- wire.opt_field("max_values", wire.integer())
   use disabled <- wire.flag_field("disabled", False)
-  // Discord already agrees the entry kind with the menu kind, so an entry
-  // that does not fit is dropped rather than kept where it cannot be sent
-  // back.
   let kind = case declared {
     Some(StringSelectType) -> StringSelect(options:)
     Some(UserSelectType) ->
@@ -435,14 +803,7 @@ fn select_menu_decoder(declared: Option(ComponentType)) -> Decoder(RowChild) {
           }
         }),
       )
-    // Only ChannelSelectType reaches this arm; the caller passes only the
-    // five select types. The rest are named so a new ComponentType is a
-    // compile error here, not a silent ChannelSelect.
-    Some(ChannelSelectType)
-    | Some(ActionRowType)
-    | Some(ButtonType)
-    | Some(TextInputType)
-    | None ->
+    _ ->
       ChannelSelect(
         channel_types:,
         default_channels: list.filter_map(default_values, fn(d) {
@@ -473,12 +834,8 @@ pub fn select_option_decoder() -> Decoder(SelectOption) {
   decode.success(SelectOption(label:, value:, description:, emoji:, default:))
 }
 
-/// An unrecognised `type` fails the whole select menu on purpose: a default
-/// dropped silently would pre-select the wrong thing.
 fn default_value_decoder() -> Decoder(DefaultValue) {
   use type_ <- decode.field("type", decode.string)
-  // `id.Id` is tagged, so one binding cannot be a UserId here and a RoleId
-  // there.
   case type_ {
     "user" -> {
       use id <- decode.field("id", id.decoder())
@@ -497,8 +854,6 @@ fn default_value_decoder() -> Decoder(DefaultValue) {
 }
 
 pub fn to_json(component: Component) -> Json {
-  // One source for the wire type, so what is emitted and what
-  // `component_type` reports cannot drift apart.
   let type_ = component_type_to_int(component_type(component))
   case component {
     ActionRow(id:, components:) ->
@@ -507,7 +862,139 @@ pub fn to_json(component: Component) -> Json {
         #("id", wire.opt(id) |> wire.put(json.int)),
         #("components", Present(json.array(components, row_child_to_json))),
       ])
+
+    Section(id:, texts:, accessory:) ->
+      wire.object([
+        #("type", Present(json.int(type_))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("components", Present(json.array(texts, section_text_to_json))),
+        #("accessory", Present(accessory_to_json(accessory))),
+      ])
+
+    TextDisplay(id:, content:) -> text_to_json(id, content)
+
+    MediaGallery(id:, items:) ->
+      wire.object([
+        #("type", Present(json.int(type_))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("items", Present(json.array(items, gallery_item_to_json))),
+      ])
+
+    File(id:, file:, spoiler:, name: _, size: _) ->
+      wire.object([
+        #("type", Present(json.int(type_))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("file", Present(media_to_json(file))),
+        #("spoiler", wire.flag(spoiler)),
+      ])
+
+    Separator(id:, divider:, spacing:) ->
+      wire.object([
+        #("type", Present(json.int(type_))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("divider", Present(json.bool(divider))),
+        #(
+          "spacing",
+          Present(
+            json.int(case spacing {
+              SmallSpacing -> 1
+              LargeSpacing -> 2
+            }),
+          ),
+        ),
+      ])
+
+    Container(id:, components:, accent_color:, spoiler:) ->
+      wire.object([
+        #("type", Present(json.int(type_))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("components", Present(json.array(components, to_json))),
+        #("accent_color", wire.opt(accent_color) |> wire.put(json.int)),
+        #("spoiler", wire.flag(spoiler)),
+      ])
+
+    Collapsible(id:, items:) ->
+      wire.object([
+        #("type", Present(json.int(type_))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("items", Present(json.array(items, collapsible_item_to_json))),
+      ])
   }
+}
+
+fn section_text_to_json(text: SectionText) -> Json {
+  text_to_json(text.id, text.content)
+}
+
+@internal
+pub fn text_to_json(id: Option(Int), content: String) -> Json {
+  wire.object([
+    #("type", Present(json.int(component_type_to_int(TextDisplayType)))),
+    #("id", wire.opt(id) |> wire.put(json.int)),
+    #("content", Present(json.string(content))),
+  ])
+}
+
+fn accessory_to_json(accessory: Accessory) -> Json {
+  case accessory {
+    Control(child) -> row_child_to_json(child)
+    Thumbnail(id:, media:, description:, spoiler:, size:) ->
+      wire.object([
+        #("type", Present(json.int(component_type_to_int(ThumbnailType)))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("media", Present(media_to_json(media))),
+        #("description", wire.opt(description) |> wire.put(json.string)),
+        #("spoiler", wire.flag(spoiler)),
+        #("size", Present(json.int(thumbnail_size_to_int(size)))),
+      ])
+  }
+}
+
+fn media_to_json(media: Media) -> Json {
+  json.object([#("url", json.string(media.url))])
+}
+
+fn gallery_item_to_json(item: GalleryItem) -> Json {
+  wire.object([
+    #("media", Present(media_to_json(item.media))),
+    #("description", wire.opt(item.description) |> wire.put(json.string)),
+    #("spoiler", wire.flag(item.spoiler)),
+  ])
+}
+
+fn collapsible_item_to_json(item: CollapsibleItem) -> Json {
+  wire.object([
+    #("label", Present(json.string(item.label))),
+    #("description", wire.opt(item.description) |> wire.put(json.string)),
+    #("expanded", wire.flag(item.expanded)),
+    #("components", Present(json.array(item.components, to_json))),
+  ])
+}
+
+fn menu_group_to_json(group: MenuGroup) -> Json {
+  wire.object([
+    #("label", wire.opt(group.label) |> wire.put(json.string)),
+    #("components", Present(json.array(group.items, menu_item_to_json))),
+  ])
+}
+
+fn menu_item_to_json(item: MenuItem) -> Json {
+  let #(style, custom_id, url) = case item.kind {
+    MenuAction(custom_id:) -> #(1, Some(custom_id), None)
+    MenuDanger(custom_id:) -> #(2, Some(custom_id), None)
+    MenuLink(url:) -> #(3, None, Some(url))
+  }
+  wire.object([
+    #("type", Present(json.int(component_type_to_int(MenuActionItemType)))),
+    #("id", wire.opt(item.id) |> wire.put(json.int)),
+    #("custom_id", wire.opt(custom_id) |> wire.put(json.string)),
+    #("label", Present(json.string(item.label))),
+    #("style", Present(json.int(style))),
+    #("description", wire.opt(item.description) |> wire.put(json.string)),
+    #("url", wire.opt(url) |> wire.put(json.string)),
+    #("emoji", wire.opt(item.emoji) |> wire.put(emoji.to_json)),
+    #("disabled", wire.flag(item.disabled)),
+  ])
 }
 
 pub fn row_child_to_json(child: RowChild) -> Json {
@@ -538,33 +1025,51 @@ pub fn row_child_to_json(child: RowChild) -> Json {
       max_values:,
       disabled:,
     ) -> {
-      let #(options, channel_types, default_values) = select_kind_parts(kind)
-      wire.object([
+      [
         #("type", Present(json.int(type_))),
         #("custom_id", Present(json.string(custom_id))),
         #("id", wire.opt(id) |> wire.put(json.int)),
-        #("options", wire.opt(options) |> wire.put_list(select_option_to_json)),
-        #(
-          "channel_types",
-          wire.opt(channel_types)
-            |> wire.put_list(channel.channel_type_to_json),
-        ),
-        #(
-          "default_values",
-          wire.opt_list(default_values) |> wire.put_list(default_value_to_json),
-        ),
-        #("placeholder", wire.opt(placeholder) |> wire.put(json.string)),
-        #("min_values", wire.opt(min_values) |> wire.put(json.int)),
-        #("max_values", wire.opt(max_values) |> wire.put(json.int)),
-        #("disabled", wire.flag(disabled)),
-      ])
+        ..list.append(
+          select_entries(kind, placeholder, min_values, max_values),
+          [#("disabled", wire.flag(disabled))],
+        )
+      ]
+      |> wire.object
     }
+
+    OverflowMenu(id:, groups:) ->
+      wire.object([
+        #("type", Present(json.int(type_))),
+        #("id", wire.opt(id) |> wire.put(json.int)),
+        #("groups", Present(json.array(groups, menu_group_to_json))),
+      ])
   }
 }
 
-/// The keys a button carries beyond its style: a label, and the one field its
-/// kind is named for. `label` and `emoji` go out before that field, which is
-/// the order Discord's own examples use.
+@internal
+pub fn select_entries(
+  kind: SelectKind,
+  placeholder: Option(String),
+  min_values: Option(Int),
+  max_values: Option(Int),
+) -> List(#(String, Field(Json))) {
+  let #(options, channel_types, default_values) = select_kind_parts(kind)
+  [
+    #("options", wire.opt(options) |> wire.put_list(select_option_to_json)),
+    #(
+      "channel_types",
+      wire.opt(channel_types) |> wire.put_list(channel.channel_type_to_json),
+    ),
+    #(
+      "default_values",
+      wire.opt_list(default_values) |> wire.put_list(default_value_to_json),
+    ),
+    #("placeholder", wire.opt(placeholder) |> wire.put(json.string)),
+    #("min_values", wire.opt(min_values) |> wire.put(json.int)),
+    #("max_values", wire.opt(max_values) |> wire.put(json.int)),
+  ]
+}
+
 fn button_kind_parts(
   kind: ButtonKind,
 ) -> #(Option(ButtonLabel), Option(String), Option(String), Option(id.SkuId)) {
@@ -591,9 +1096,6 @@ fn button_label_parts(
   }
 }
 
-/// `options` and `channel_types` go out even when empty, because the kind
-/// says which one the menu is. `default_values` does not: an empty array
-/// there means the same as no key.
 fn select_kind_parts(
   kind: SelectKind,
 ) -> #(

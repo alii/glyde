@@ -37,7 +37,6 @@ fn webhook_id() -> id.WebhookId {
   id.from_string(hook)
 }
 
-/// Segments, the URL they build and the bucket template, out of one walk.
 fn resolve_table() -> List(#(List(seg.Seg), String, String, route.Major)) {
   [
     #(
@@ -80,7 +79,6 @@ fn resolve_table() -> List(#(List(seg.Seg), String, String, route.Major)) {
       "/webhooks/{webhook.id}/{webhook.token}",
       route.WebhookMajor(hook, route.webhook_token(Some("tok-AAA"))),
     ),
-    // The tokenless form is one segment, not a token left empty.
     #(
       [seg.lit("webhooks"), seg.webhook_id(webhook_id())],
       "/webhooks/" <> hook,
@@ -129,7 +127,6 @@ pub fn resolve_table_test() {
   })
 }
 
-/// A path cannot know a sublimit: only the caller knows the message's age.
 pub fn resolve_carries_the_method_and_no_sublimit_test() {
   let resolved =
     seg.resolve(http.Delete, [
@@ -149,7 +146,6 @@ pub fn an_empty_path_is_the_root_test() {
   assert route.same_major(route.major(resolved.route), route.NoMajor)
 }
 
-/// The emoji and the reactor are erased from the template but not the URL.
 pub fn a_reaction_keeps_its_tail_in_the_url_only_test() {
   let head = [
     seg.lit("channels"),
@@ -191,7 +187,6 @@ pub fn a_reaction_keeps_its_tail_in_the_url_only_test() {
     == route.key(theirs.route, now_ms: now)
 }
 
-/// Removing every reaction has nothing after `reactions` to collapse.
 pub fn removing_every_reaction_is_a_different_template_test() {
   let all =
     seg.resolve(http.Delete, [
@@ -205,16 +200,12 @@ pub fn removing_every_reaction_is_a_different_template_test() {
     == "/channels/{channel.id}/messages/{id}/reactions"
 }
 
-/// A literal is already a valid path; encoding it would ask for `%40me`.
 pub fn literals_are_not_encoded_test() {
   let resolved =
     seg.resolve(http.Get, [seg.lit("users"), seg.lit("@me"), seg.lit("~x.y_z")])
   assert resolved.path == "/users/@me/~x.y_z"
 }
 
-/// The other half of that: `loose` is a caller's value, so the path encodes it
-/// and it cannot add a segment. The template keeps the text, because there is
-/// no placeholder to stand in for a segment glyde does not recognise.
 pub fn loose_text_is_encoded_and_a_literal_is_not_test() {
   let resolved =
     seg.resolve(http.Get, [seg.lit("users"), seg.lit("@me"), seg.loose("a/b")])
@@ -222,15 +213,12 @@ pub fn loose_text_is_encoded_and_a_literal_is_not_test() {
   assert route.template(resolved.route) == "/users/@me/a/b"
 }
 
-/// A snowflake handed to `loose` is an ordinary id, template and all.
 pub fn loose_recognises_a_snowflake_test() {
   let resolved = seg.resolve(http.Get, [seg.lit("users"), seg.loose(user)])
   assert resolved.path == "/users/" <> user
   assert route.template(resolved.route) == "/users/{id}"
 }
 
-/// `id.from_string` does not validate, so encoding turns a crafted id into a
-/// 404 rather than an authenticated request somewhere else.
 pub fn an_id_cannot_climb_out_of_its_segment_test() {
   let hostile: id.MessageId = id.from_string("1/../../users/@me")
   let resolved =
@@ -244,7 +232,6 @@ pub fn an_id_cannot_climb_out_of_its_segment_test() {
     == "/channels/" <> channel <> "/messages/1%2F..%2F..%2Fusers%2F%40me"
 }
 
-/// The first major segment wins; a channel id further along is an ordinary id.
 pub fn only_the_first_major_counts_test() {
   let resolved =
     seg.resolve(http.Get, [
@@ -258,8 +245,6 @@ pub fn only_the_first_major_counts_test() {
     == "/guilds/{guild.id}/channels/{channel.id}"
 }
 
-/// Two spellings of one route would be two buckets and twice the traffic
-/// Discord allows.
 pub fn a_parsed_route_matches_the_built_one_test() {
   let cases = [
     #(http.Post, [
@@ -305,8 +290,6 @@ pub fn a_parsed_route_matches_the_built_one_test() {
       seg.lit("messages"),
       seg.lit("@original"),
     ]),
-    // The guild is the major parameter here even though the application id
-    // comes first, so a parser that only looks at the head disagrees.
     #(http.Post, [
       seg.lit("applications"),
       seg.id(webhook_id()),
@@ -314,9 +297,6 @@ pub fn a_parsed_route_matches_the_built_one_test() {
       seg.guild(guild_id()),
       seg.lit("commands"),
     ]),
-    // And the other way for the same pair: a `/users` path is one bucket, so
-    // `glyde/api/user` writes the guild as a plain id and the parser has to
-    // read it back as one.
     #(http.Get, [
       seg.lit("users"),
       seg.lit("@me"),
@@ -342,8 +322,6 @@ pub fn a_parsed_route_matches_the_built_one_test() {
   })
 }
 
-/// Discord's oldest ids are shorter than the 17 digits a string parser has to
-/// guess with, so it misses the major parameter and a typed segment cannot.
 pub fn typed_segments_beat_parsing_a_url_test() {
   let old: id.ChannelId = id.from_string("1234567890123456")
   let built =

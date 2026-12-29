@@ -29,8 +29,6 @@ pub fn decodes_a_full_user_test() {
   assert account.public_flags == Some(flags.from_int(64))
 }
 
-/// `locale`, `flags` and `premium_type` need the `identify` scope, so they are
-/// on `CurrentUser` and no message author can carry them.
 pub fn the_identify_scoped_fields_are_the_current_users_test() {
   let assert Ok(me) =
     parse_me(
@@ -42,8 +40,6 @@ pub fn the_identify_scoped_fields_are_the_current_users_test() {
   assert me.user.public_flags == Some(flags.from_int(64))
 }
 
-/// A webhook author carries three keys, so requiring any other one fails the
-/// whole message.
 pub fn decodes_a_webhook_author_test() {
   let assert Ok(author) =
     parse("{\"id\":\"1\",\"username\":\"Captain Hook\",\"avatar\":null}")
@@ -55,7 +51,6 @@ pub fn decodes_a_webhook_author_test() {
   assert author.public_flags == None
 }
 
-/// An id on its own is still a user.
 pub fn decodes_an_id_and_nothing_else_test() {
   let assert Ok(account) = parse("{\"id\":\"1\"}")
   assert account.username == ""
@@ -68,7 +63,6 @@ pub fn requires_an_id_test() {
   let assert Error(_) = parse("{\"username\":\"nelly\"}")
 }
 
-/// Absent and null are different keys on the wire and the same value here.
 pub fn absent_and_null_both_collapse_to_none_test() {
   let cases = [
     #("{\"id\":\"1\"}", None),
@@ -82,7 +76,6 @@ pub fn absent_and_null_both_collapse_to_none_test() {
   })
 }
 
-/// Discord omits a false boolean rather than sending it.
 pub fn a_missing_bool_is_false_test() {
   let assert Ok(plain) = parse("{\"id\":\"1\"}")
   assert plain.bot == False
@@ -93,7 +86,6 @@ pub fn a_missing_bool_is_false_test() {
   assert robot.system == True
 }
 
-/// Discord does not document a null boolean, and false beats failing.
 pub fn a_null_bool_is_false_test() {
   let assert Ok(account) = parse("{\"id\":\"1\",\"bot\":null}")
   assert account.bot == False
@@ -121,7 +113,6 @@ pub fn user_flag_bits_test() {
     let #(flag, bit) = row
     assert user.has_flag(flags.from_int(bit), flag) == True
     assert user.has_flag(flags.from_int(0), flag) == False
-    // Catches a bit value copied from the row above.
     list.each(table, fn(other) {
       case other.1 == bit {
         True -> Nil
@@ -134,7 +125,6 @@ pub fn user_flag_bits_test() {
   })
 }
 
-/// A bit Discord adds later has to survive a decode and re-encode.
 pub fn unknown_flag_bits_survive_test() {
   let assert Ok(me) = parse_me("{\"id\":\"1\",\"flags\":1073741825}")
   let assert Some(flags) = me.flags
@@ -174,14 +164,11 @@ fn int_text(value: Int) -> String {
   json.to_string(json.int(value))
 }
 
-/// A value this build has no name for decodes as `None` rather than failing.
 pub fn an_unmodelled_premium_type_tolerated_test() {
   let assert Ok(me) = parse_me("{\"id\":\"1\",\"premium_type\":7}")
   assert me.premium_type == None
 }
 
-/// The JSON key is `avatar_decoration_data`, which is not what the field is
-/// called.
 pub fn avatar_decoration_reads_the_data_key_test() {
   let assert Ok(account) =
     parse(
@@ -202,8 +189,6 @@ pub fn avatar_decoration_can_be_null_test() {
   assert account.avatar_decoration == None
 }
 
-/// Both keys of the decoration are required, and a user rides along with
-/// nearly every event, so a change to it must not sink all of them.
 pub fn a_decoration_of_the_wrong_shape_does_not_sink_the_user_test() {
   let shapes = [
     "{\"id\":\"1\",\"avatar_decoration_data\":{\"asset\":\"a\"}}",
@@ -217,7 +202,6 @@ pub fn a_decoration_of_the_wrong_shape_does_not_sink_the_user_test() {
   })
 }
 
-/// Discord writes the same integer field as `2` and as `2.0`.
 pub fn a_whole_number_written_as_a_float_decodes_test() {
   let assert Ok(account) = parse("{\"id\":\"1\",\"accent_color\":16711680.0}")
   assert account.accent_color == Some(16_711_680)
@@ -227,7 +211,6 @@ pub fn a_fractional_colour_is_rejected_test() {
   let assert Error(_) = parse("{\"id\":\"1\",\"accent_color\":1.5}")
 }
 
-/// The three extra keys sit beside the user's own, not nested under one.
 pub fn current_user_reads_the_same_object_test() {
   let assert Ok(me) =
     json.parse(
@@ -240,7 +223,6 @@ pub fn current_user_reads_the_same_object_test() {
   assert me.email == Some("bot@example.com")
 }
 
-/// A bot token has no `email` scope, so both keys are missing.
 pub fn current_user_without_an_email_scope_test() {
   let assert Ok(me) =
     json.parse(
@@ -261,8 +243,6 @@ pub fn decodes_inside_a_larger_payload_test() {
   assert id.to_string(author.id) == "2"
 }
 
-/// Global name first, then the username. `None` for the `""` the decoder puts
-/// in when there is no `username` key, which is what a webhook author sends.
 pub fn display_name_prefers_the_global_name_test() {
   let table = [
     #(

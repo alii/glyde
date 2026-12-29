@@ -2,6 +2,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
+import gleam/option
 import glyde/event
 import glyde/id
 
@@ -14,7 +15,6 @@ fn decoded(name: String, text: String) -> event.Event {
   event.decode(name, payload(text))
 }
 
-/// The constructor an event was built with.
 fn tag(value: event.Event) -> String {
   case value {
     event.ReadyEvent(_) -> "ReadyEvent"
@@ -55,6 +55,15 @@ fn tag(value: event.Event) -> String {
     event.UserUpdate(_) -> "UserUpdate"
     event.VoiceStateUpdate(_) -> "VoiceStateUpdate"
     event.VoiceServerUpdate(..) -> "VoiceServerUpdate"
+    event.ThreadListSync(_) -> "ThreadListSync"
+    event.ThreadMembersUpdate(_) -> "ThreadMembersUpdate"
+    event.InviteCreate(_) -> "InviteCreate"
+    event.InviteDelete(..) -> "InviteDelete"
+    event.WebhooksUpdate(..) -> "WebhooksUpdate"
+    event.MessagePollVoteAdd(_) -> "MessagePollVoteAdd"
+    event.MessagePollVoteRemove(_) -> "MessagePollVoteRemove"
+    event.VoiceChannelStatusUpdate(..) -> "VoiceChannelStatusUpdate"
+    event.VoiceChannelStartTimeUpdate(..) -> "VoiceChannelStartTimeUpdate"
     event.Raw(..) -> "Raw"
   }
 }
@@ -72,8 +81,6 @@ const a_message =
 
 const a_guild = "{\"id\":\"10\",\"name\":\"home\",\"owner_id\":\"70\"}"
 
-/// One row per wire name. Every public `Event` constructor except `Raw`
-/// appears in the `tag` column.
 fn dispatch_table() -> List(#(String, String, String)) {
   [
     #(
@@ -230,10 +237,54 @@ fn dispatch_table() -> List(#(String, String, String)) {
       "VoiceServerUpdate",
       "{\"token\":\"tok\",\"guild_id\":\"10\",\"endpoint\":\"a.discord.media:443\"}",
     ),
+    #(
+      "THREAD_LIST_SYNC",
+      "ThreadListSync",
+      "{\"guild_id\":\"10\",\"threads\":[{\"id\":\"21\",\"type\":11}],\"members\":[]}",
+    ),
+    #(
+      "THREAD_MEMBERS_UPDATE",
+      "ThreadMembersUpdate",
+      "{\"id\":\"21\",\"guild_id\":\"10\",\"member_count\":2,\"removed_member_ids\":[\"70\"]}",
+    ),
+    #(
+      "INVITE_CREATE",
+      "InviteCreate",
+      "{\"channel_id\":\"20\",\"code\":\"abc\",\"created_at\":\"2026-01-01T00:00:00+00:00\",\"guild_id\":\"10\",\"max_age\":0,\"max_uses\":0,\"temporary\":false,\"uses\":0,\"expires_at\":null}",
+    ),
+    #(
+      "INVITE_DELETE",
+      "InviteDelete",
+      "{\"channel_id\":\"20\",\"guild_id\":\"10\",\"code\":\"abc\"}",
+    ),
+    #(
+      "WEBHOOKS_UPDATE",
+      "WebhooksUpdate",
+      "{\"guild_id\":\"10\",\"channel_id\":\"20\"}",
+    ),
+    #(
+      "MESSAGE_POLL_VOTE_ADD",
+      "MessagePollVoteAdd",
+      "{\"user_id\":\"70\",\"channel_id\":\"20\",\"message_id\":\"30\",\"answer_id\":1}",
+    ),
+    #(
+      "MESSAGE_POLL_VOTE_REMOVE",
+      "MessagePollVoteRemove",
+      "{\"user_id\":\"70\",\"channel_id\":\"20\",\"message_id\":\"30\",\"answer_id\":1}",
+    ),
+    #(
+      "VOICE_CHANNEL_STATUS_UPDATE",
+      "VoiceChannelStatusUpdate",
+      "{\"id\":\"20\",\"guild_id\":\"10\",\"status\":\"lofi\"}",
+    ),
+    #(
+      "VOICE_CHANNEL_START_TIME_UPDATE",
+      "VoiceChannelStartTimeUpdate",
+      "{\"id\":\"20\",\"guild_id\":\"10\",\"voice_start_time\":null}",
+    ),
   ]
 }
 
-/// Every modelled name reaches its own variant, and `name` maps it back.
 pub fn every_dispatch_reaches_its_own_variant_test() {
   list.each(dispatch_table(), fn(row) {
     let #(wire_name, expected, body) = row
@@ -244,7 +295,6 @@ pub fn every_dispatch_reaches_its_own_variant_test() {
   })
 }
 
-/// The two tables have to agree, or an event reports the wrong name.
 pub fn name_round_trips_for_every_modelled_dispatch_test() {
   list.each(dispatch_table(), fn(row) {
     let #(wire_name, _, body) = row
@@ -252,7 +302,6 @@ pub fn name_round_trips_for_every_modelled_dispatch_test() {
   })
 }
 
-/// A name glyde does not model is not an error, and `d` survives it intact.
 pub fn an_unmodelled_name_keeps_its_payload_test() {
   let body = "{\"a\":1}"
   let value = decoded("SOME_FUTURE_EVENT", body)
@@ -264,8 +313,6 @@ pub fn an_unmodelled_name_keeps_its_payload_test() {
   assert decode.run(data, decode.at(["a"], decode.int)) == Ok(1)
 }
 
-/// A modelled name with a bad payload is a bug report; an unmodelled name is
-/// not.
 pub fn a_modelled_name_with_a_bad_payload_reports_errors_test() {
   let body = "{\"channel_id\":\"20\"}"
   let result = event.dispatch("MESSAGE_CREATE", payload(body))
@@ -278,15 +325,12 @@ pub fn a_modelled_name_with_a_bad_payload_reports_errors_test() {
   assert event.is_modelled(result.name)
 }
 
-/// A caller tells drift from ignorance without a second lookup.
 pub fn an_unmodelled_name_reports_no_errors_test() {
   let result = event.dispatch("SOME_FUTURE_EVENT", payload("{}"))
   assert result.outcome == event.Unmodelled
   assert event.is_modelled(result.name) == False
 }
 
-/// The raw `d` travels with every dispatch, decoded or not, so a field glyde
-/// leaves out of a model is one `decode.at` away.
 pub fn the_raw_payload_travels_with_a_decoded_event_test() {
   let body =
     "{\"channel_id\":\"20\",\"user_id\":\"70\",\"timestamp\":5,\"undocumented\":\"keep me\"}"
@@ -297,7 +341,6 @@ pub fn the_raw_payload_travels_with_a_decoded_event_test() {
     == Ok("keep me")
 }
 
-/// Without the check a `d` of `"nope"` reaches a caller as a guild.
 pub fn a_payload_that_is_not_an_object_is_malformed_test() {
   let names = ["READY", "GUILD_UPDATE", "INTERACTION_CREATE"]
   list.each(names, fn(wire_name) {
@@ -308,7 +351,6 @@ pub fn a_payload_that_is_not_an_object_is_malformed_test() {
   })
 }
 
-/// `decode` is `dispatch` with the outcome flattened.
 pub fn decode_and_dispatch_agree_test() {
   list.each(dispatch_table(), fn(row) {
     let #(wire_name, _, body) = row
@@ -318,15 +360,11 @@ pub fn decode_and_dispatch_agree_test() {
   })
 }
 
-/// A sample of the untyped dispatches. Each reaches the hatch, and `t` is
-/// UPPER_SNAKE_CASE and nothing else.
 pub fn the_untyped_dispatches_reach_the_hatch_test() {
   let untyped = [
-    "PRESENCE_UPDATE", "THREAD_LIST_SYNC", "THREAD_MEMBERS_UPDATE",
-    "GUILD_STICKERS_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
+    "PRESENCE_UPDATE", "GUILD_STICKERS_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
     "AUTO_MODERATION_ACTION_EXECUTION", "ENTITLEMENT_CREATE",
-    "SUBSCRIPTION_UPDATE", "MESSAGE_POLL_VOTE_ADD", "SOUNDBOARD_SOUNDS",
-    "CHANNEL_INFO", "VOICE_CHANNEL_STATUS_UPDATE", "WEBHOOKS_UPDATE",
+    "SUBSCRIPTION_UPDATE", "SOUNDBOARD_SOUNDS", "CHANNEL_INFO",
     "APPLICATION_COMMAND_PERMISSIONS_UPDATE",
   ]
   list.each(untyped, fn(wire_name) {
@@ -340,11 +378,21 @@ pub fn the_untyped_dispatches_reach_the_hatch_test() {
   assert event.is_modelled("") == False
 }
 
-/// `name` is total, so a host can log by name without a fallback branch.
 pub fn name_is_total_over_the_hatch_test() {
   assert event.name(event.Raw("ANYTHING", dynamic.nil())) == "ANYTHING"
   assert event.name(event.GuildRemoved(id: id.from_string("10")))
     == "GUILD_DELETE"
   assert event.name(event.GuildCreateUnavailable(id: id.from_string("10")))
     == "GUILD_CREATE"
+}
+
+pub fn thread_members_update_names_who_came_and_went_test() {
+  let assert event.ThreadMembersUpdate(update) =
+    decoded(
+      "THREAD_MEMBERS_UPDATE",
+      "{\"id\":\"21\",\"guild_id\":\"10\",\"member_count\":2,\"added_members\":[{\"id\":\"21\",\"user_id\":\"71\",\"join_timestamp\":\"\",\"flags\":0,\"presence\":null}],\"removed_member_ids\":[\"70\"]}",
+    )
+  let assert [added] = update.added
+  assert added.user_id == option.Some(id.from_string("71"))
+  assert update.removed == [id.from_string("70")]
 }

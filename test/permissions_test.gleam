@@ -18,8 +18,6 @@ import glyde/permissions.{
   ViewGuildInsights,
 }
 
-/// Discord's permissions table. Bit 47 is a gap: the permission that held it
-/// was retired.
 fn table() -> List(#(Permission, Int)) {
   [
     #(CreateInstantInvite, 0),
@@ -102,13 +100,11 @@ pub fn parse_table_test() {
       AddReactions, ViewChannel, SendMessages, EmbedLinks, AttachFiles,
       ReadMessageHistory,
     ]),
-    // Bits 48 to 52, each on its own.
     #("281474976710656", [SetVoiceChannelStatus]),
     #("562949953421312", [SendPolls]),
     #("1125899906842624", [UseExternalApps]),
     #("2251799813685248", [PinMessages]),
     #("4503599627370496", [BypassSlowmode]),
-    // The lowest bit and the highest one together.
     #("4503599627370497", [CreateInstantInvite, BypassSlowmode]),
     #("4503599627372544", [SendMessages, BypassSlowmode]),
   ]
@@ -126,7 +122,6 @@ pub fn parse_reads_every_permission_at_once_test() {
   assert permissions.to_list(permissions.all()) == permissions.all_permissions()
 }
 
-/// A decimal that halved to itself would loop forever.
 pub fn parse_accepts_leading_zeros_test() {
   assert permissions.parse("0008") == Ok(permissions.new([Administrator]))
   assert permissions.parse("00") == Ok(permissions.none())
@@ -139,24 +134,18 @@ pub fn parse_rejects_anything_that_is_not_a_decimal_test() {
   })
 }
 
-/// Discord specifies 64 bits, and truncating a wider field grants what nobody
-/// did. The two rejections are told apart, so a caller can say which happened.
 pub fn parse_rejects_a_field_wider_than_64_bits_test() {
-  // 2^64 - 1: every bit on, which fits.
   let assert Ok(full) = permissions.parse("18446744073709551615")
   assert permissions.to_string(full) == "18446744073709551615"
   assert permissions.to_list(full) == permissions.all_permissions()
 
-  // 2^64 and up is not a permission field.
   let too_wide = ["18446744073709551616", "99999999999999999999999"]
   list.each(too_wide, fn(decimal) {
     assert permissions.parse(decimal) == Error(permissions.TooWide(decimal))
   })
 }
 
-/// A bot that edits a role must not strip a permission it has never heard of.
 pub fn unknown_bits_survive_a_round_trip_test() {
-  // Bit 47, retired. Bit 60, never assigned.
   let unknown = ["140737488355328", "1152921504606846976"]
   list.each(unknown, fn(decimal) {
     let assert Ok(granted) = permissions.parse(decimal)
@@ -164,7 +153,6 @@ pub fn unknown_bits_survive_a_round_trip_test() {
     assert permissions.to_string(granted) == decimal
   })
 
-  // Bit 60 alongside a permission we do know.
   let assert Ok(mixed) = permissions.parse("1153484454560268288")
   assert permissions.to_list(mixed) == [SendPolls]
   assert permissions.contains(mixed, SendPolls)
@@ -196,21 +184,17 @@ pub fn round_trips_every_permission_on_its_own_test() {
   })
 }
 
-/// A high bit next to bit 0, where each bit on its own already round trips.
 pub fn round_trips_the_high_bits_test() {
-  // Bits 0, 49 and 52.
   let granted =
     permissions.new([SendPolls, BypassSlowmode, CreateInstantInvite])
   let decimal = permissions.to_string(granted)
   assert decimal == "5066549580791809"
   assert permissions.parse(decimal) == Ok(granted)
 
-  // Bit 60 and bit 0.
   let assert Ok(bit_60) = permissions.parse("1152921504606846977")
   assert permissions.to_list(bit_60) == [CreateInstantInvite]
   assert permissions.to_string(bit_60) == "1152921504606846977"
 
-  // Bit 63 and bit 0, the widest a permission field goes.
   let assert Ok(bit_63) = permissions.parse("9223372036854775809")
   assert permissions.to_list(bit_63) == [CreateInstantInvite]
   assert permissions.to_string(bit_63) == "9223372036854775809"
@@ -232,9 +216,6 @@ pub fn add_and_remove_test() {
   assert permissions.add(granted, SendMessages) == granted
 }
 
-/// Bit 31 is the top of the low half and bit 63 the top of the high one,
-/// where clearing a bit is the step that goes wrong if a half stops being 32
-/// bits wide.
 pub fn clearing_the_top_bit_of_a_half_test() {
   let dropped = permissions.remove(permissions.all(), UseApplicationCommands)
   assert !permissions.contains(dropped, UseApplicationCommands)
@@ -242,14 +223,12 @@ pub fn clearing_the_top_bit_of_a_half_test() {
   assert permissions.contains(dropped, RequestToSpeak)
   assert permissions.to_string(dropped) == "8866459618902015"
 
-  // Bit 63 and bit 0, with bit 0 taken back off.
   let assert Ok(top) = permissions.parse("9223372036854775809")
   let alone =
     permissions.difference(top, permissions.new([CreateInstantInvite]))
   assert permissions.to_string(alone) == "9223372036854775808"
 }
 
-/// The two halves of resolving a channel overwrite.
 pub fn union_and_difference_test() {
   let base = permissions.new([ViewChannel, SendMessages, BypassSlowmode])
   let allow = permissions.new([SendPolls, ViewChannel])
@@ -259,15 +238,12 @@ pub fn union_and_difference_test() {
     == permissions.new([ViewChannel, SendMessages, SendPolls, BypassSlowmode])
   assert permissions.difference(base, deny) == permissions.new([ViewChannel])
 
-  // Order does not change a union.
   assert permissions.union(base, allow) == permissions.union(allow, base)
   assert permissions.union(base, permissions.none()) == base
   assert permissions.difference(base, permissions.none()) == base
   assert permissions.difference(base, base) == permissions.none()
 }
 
-/// Administrator granting everything is a Discord rule, not a bitfield one, so
-/// `allows` knows it and `to_list` does not.
 pub fn administrator_grants_everything_test() {
   let admin = permissions.new([Administrator])
   list.each(permissions.all_permissions(), fn(permission) {
@@ -277,16 +253,12 @@ pub fn administrator_grants_everything_test() {
   assert permissions.to_string(admin) == "8"
 }
 
-/// The rule only holds for a set that has been resolved. On a role's own bits
-/// or on one side of an overwrite, a set Administrator bit means Administrator
-/// and nothing else, which is what `contains` answers.
 pub fn contains_does_not_apply_the_administrator_rule_test() {
   let admin = permissions.new([Administrator])
   assert permissions.contains(admin, Administrator)
   assert !permissions.contains(admin, BanMembers)
   assert !permissions.contains(admin, ViewChannel)
 
-  // A deny of Administrator denies Administrator, not everything.
   let deny = permissions.new([Administrator, SendMessages])
   assert permissions.contains(deny, SendMessages)
   assert !permissions.contains(deny, BanMembers)
@@ -298,7 +270,6 @@ pub fn contains_is_false_for_a_permission_that_is_not_there_test() {
   assert !permissions.contains(granted, BanMembers)
   assert !permissions.contains(permissions.none(), ViewChannel)
 
-  // Without Administrator the two questions have the same answer.
   assert permissions.allows(permissions.effective(granted), SendMessages)
   assert !permissions.allows(permissions.effective(granted), BanMembers)
 }
@@ -312,7 +283,6 @@ pub fn decodes_from_a_json_string_test() {
   assert granted == permissions.new([SendPolls])
 }
 
-/// Discord sends permissions as strings, so a number is refused, not rounded.
 pub fn refuses_a_json_number_test() {
   let decoded =
     json.parse(

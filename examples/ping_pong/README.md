@@ -16,15 +16,14 @@ default. Turn it on under *Bot* in the
 closes with 4014 and glyde halts rather than reconnecting, with
 `enable the privileged intents in the developer portal` as the reason.
 
-With no `DISCORD_TOKEN` set it panics in `main` with `glyde: no bot token, so
-there is nothing to connect to`.
+With no `DISCORD_TOKEN` set it panics in `main`.
 
 ## What it prints
 
 Two lines. glyde prints `glyde: connecting to gateway.discord.gg` to stderr when
 it dials, and this example's `on_ready` prints `logged in as <your bot>` to
-stdout. The replies go to Discord and not the terminal, and the count lives in
-the loop, so a restart starts it at one again.
+stdout. The replies go to Discord and not the terminal, and the count is
+the bot's state, so a restart starts it at one again.
 
 A token Discord will not accept:
 
@@ -34,8 +33,8 @@ glyde: connecting to gateway.discord.gg
 glyde: halted: check the bot token (shard 0 of 1)
 ```
 
-Close 4004 is fatal, so `run` returns and the process exits instead of spending
-the bot's identify budget retrying.
+Close 4004 is fatal, so glyde stops trying to connect. The program itself stays
+up until you stop it.
 
 `glyde.on_status` replaces that printer and sees what it drops, the frames going
 out and the core's diagnostics:

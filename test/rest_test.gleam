@@ -30,7 +30,6 @@ fn messages() -> List(seg.Seg) {
   [seg.lit("channels"), seg.channel(channel()), seg.lit("messages")]
 }
 
-/// `POST /channels/{channel.id}/messages`, the call every other test varies.
 fn create_message() -> rest.Call(String) {
   rest.post(
     messages(),
@@ -63,27 +62,21 @@ fn file(filename: String) -> body.File {
   body.File(filename:, content_type: "text/plain", data: <<"hi":utf8>>)
 }
 
-/// Gleam cannot concatenate constants, so `base_url` spells the host and the
-/// version out a second time.
 pub fn base_url_agrees_with_its_parts_test() {
   assert rest.base_url
     == "https://" <> rest.host <> "/api/v" <> int.to_string(rest.api_version)
 }
 
-/// An unversioned path routes to v6, so a bump has to be a deliberate diff.
 pub fn api_version_is_pinned_test() {
   assert rest.api_version == 10
 }
 
-/// Discord may block a User-Agent that is not `DiscordBot ($url, $version)`,
-/// with an error that reads like a payload problem.
 pub fn user_agent_has_discords_shape_test() {
   assert string.starts_with(rest.user_agent, "DiscordBot (")
   assert string.contains(rest.user_agent, ", ")
   assert string.ends_with(rest.user_agent, ")")
 }
 
-/// Long enough that a body containing it by accident is not a thing.
 pub fn boundary_is_long_test() {
   assert string.length(body.boundary_to_string(rest.boundary)) == 40
 }
@@ -97,7 +90,6 @@ pub fn url_carries_the_api_version_test() {
   assert request.method == http.Post
 }
 
-/// The host is overridable for a proxy or a recording double.
 pub fn host_and_version_are_overridable_test() {
   let request =
     rest.request(
@@ -108,7 +100,6 @@ pub fn host_and_version_are_overridable_test() {
   assert request.path == "/api/v9/channels/41771983423143937/messages"
 }
 
-/// A bare `?` on the end of a bodyless URL is a common bug.
 pub fn no_query_means_no_question_mark_test() {
   assert rest.request(config(), create_message()).query == None
 }
@@ -119,7 +110,6 @@ pub fn query_is_percent_encoded_test() {
   assert rest.request(config(), call).query == Some("query=a%26b%3Dc")
 }
 
-/// Repeated keys are how Discord reads a list, so parameters accumulate.
 pub fn query_repeats_a_key_test() {
   let call =
     create_message()
@@ -128,7 +118,6 @@ pub fn query_repeats_a_key_test() {
   assert rest.request(config(), call).query == Some("id=123&id=456")
 }
 
-/// Zero is a value; absence is the caller leaving the pair out.
 pub fn query_keeps_a_zero_test() {
   let call = rest.query(create_message(), query.one("limit", 0, query.number))
   assert rest.request(config(), call).query == Some("limit=0")
@@ -159,8 +148,6 @@ pub fn authorization_table_test() {
   })
 }
 
-/// A path that carries its own secret sends no `Authorization` header. The
-/// segment kind decides, so a new webhook route cannot forget to drop it.
 pub fn a_path_credential_drops_the_authorization_header_test() {
   let hook: id.WebhookId = id.from_string("1234567890123456789")
   let with_token =
@@ -185,11 +172,9 @@ pub fn a_path_credential_drops_the_authorization_header_test() {
 
   assert header(with_token, "authorization") == Error(Nil)
   assert header(interaction, "authorization") == Error(Nil)
-  // No token in the path, so the bot token still goes.
   assert header(tokenless, "authorization") == Ok("Bot " <> token)
 }
 
-/// HTTP/2 requires lowercase on the wire.
 pub fn header_keys_are_lowercase_test() {
   let call = rest.reason(create_message(), "spring cleaning")
   list.each(sent(call), fn(header) {
@@ -197,7 +182,6 @@ pub fn header_keys_are_lowercase_test() {
   })
 }
 
-/// Nothing in the API can blank the User-Agent or add a second one.
 pub fn user_agent_is_sent_once_test() {
   let matching =
     sent(create_message())
@@ -205,8 +189,6 @@ pub fn user_agent_is_sent_once_test() {
   assert matching == [#("user-agent", rest.user_agent)]
 }
 
-/// Discord accepts exactly three content types and answers a missing one with
-/// error 50035, which is also what it says for a genuinely bad payload.
 pub fn content_type_table_test() {
   let expect = rest.Decoded(id_decoder())
   let rows = [
@@ -240,13 +222,11 @@ pub fn reason_absent_by_default_test() {
   assert header(create_message(), "x-audit-log-reason") == Error(Nil)
 }
 
-/// An empty header value is not the way to say there is no reason.
 pub fn empty_reason_is_dropped_test() {
   let call = rest.reason(create_message(), "")
   assert header(call, "x-audit-log-reason") == Error(Nil)
 }
 
-/// A header value cannot carry raw non-ASCII.
 pub fn reason_percent_encodes_utf8_test() {
   let call = rest.reason(create_message(), "😄")
   assert header(call, "x-audit-log-reason") == Ok("%F0%9F%98%84")
@@ -257,8 +237,6 @@ pub fn reason_encodes_spaces_test() {
   assert header(call, "x-audit-log-reason") == Ok("spring%20cleaning")
 }
 
-/// A raw CR or LF in a header value splits the request in two. The reason is
-/// the one header a caller's own text reaches.
 pub fn reason_cannot_inject_a_header_test() {
   let call = rest.reason(create_message(), "why\r\nx-evil: 1")
   let assert Ok(value) = header(call, "x-audit-log-reason")
@@ -267,13 +245,11 @@ pub fn reason_cannot_inject_a_header_test() {
   assert value == "why%0D%0Ax-evil%3A%201"
 }
 
-/// An ordinary reason stays readable in the audit log.
 pub fn reason_leaves_unreserved_characters_alone_test() {
   let call = rest.reason(create_message(), "abcXYZ019-._~")
   assert header(call, "x-audit-log-reason") == Ok("abcXYZ019-._~")
 }
 
-/// The reason is stored raw and encoded on the way out.
 pub fn reason_is_encoded_once_test() {
   let call =
     create_message()
@@ -282,7 +258,6 @@ pub fn reason_is_encoded_once_test() {
   assert header(call, "x-audit-log-reason") == Ok("c%20d")
 }
 
-/// Discord ignores a GET body and some proxies reject one outright.
 pub fn get_has_no_body_test() {
   let call =
     rest.get([seg.lit("users"), seg.lit("@me")], rest.Decoded(id_decoder()))
@@ -290,7 +265,6 @@ pub fn get_has_no_body_test() {
   assert header(call, "content-type") == Error(Nil)
 }
 
-/// `@me` is a literal, not a value, so it must not come out as `%40me`.
 pub fn literals_are_not_encoded_test() {
   let call =
     rest.get([seg.lit("users"), seg.lit("@me")], rest.Decoded(id_decoder()))
@@ -309,7 +283,6 @@ pub fn a_form_with_files_is_multipart_test() {
 
   let assert Ok(content_type) = header(call, "content-type")
   assert string.starts_with(content_type, "multipart/form-data; boundary=\"")
-  // The fields travel on as `payload_json`.
   let text = wire_text(call)
   assert string.contains(text, "\"content\":\"pong\"")
   assert string.contains(text, "a.txt")
@@ -328,7 +301,6 @@ pub fn files_keep_their_part_order_test() {
   assert string.contains(before, "first.txt")
 }
 
-/// A part is named `files[n]` from its position in the list.
 pub fn a_file_is_named_by_position_test() {
   let call =
     rest.post(
@@ -342,12 +314,9 @@ pub fn a_file_is_named_by_position_test() {
   let text = wire_text(call)
   assert string.contains(text, "a.txt")
   assert string.contains(text, "files[0]")
-  // The fields the call already had travel as payload_json.
   assert string.contains(text, "pong")
 }
 
-/// The template and the major parameter are the limiter's identity, and they
-/// come out of the same segment list the path did.
 pub fn route_carries_the_template_test() {
   let identity = rest.route(create_message())
   assert route.method(identity) == http.Post
@@ -365,7 +334,6 @@ pub fn split_bucket_names_a_sublimit_test() {
   assert route.sublimit(rest.route(call)) == route.Named("name-or-topic")
 }
 
-/// The scheduling identity is available without building a request.
 pub fn route_needs_no_config_test() {
   let call =
     rest.get([seg.lit("gateway"), seg.lit("bot")], rest.Decoded(id_decoder()))
@@ -373,8 +341,6 @@ pub fn route_needs_no_config_test() {
   assert route.same_major(route.major(rest.route(call)), route.NoMajor)
 }
 
-/// An interaction callback has three seconds, so it must not queue behind
-/// ordinary traffic.
 pub fn an_interaction_callback_is_unbound_test() {
   let call =
     rest.post(
@@ -401,14 +367,12 @@ fn nothing() -> rest.Call(Nil) {
   )
 }
 
-/// 201 and 204 are everyday Discord answers.
 pub fn success_is_the_whole_2xx_range_test() {
   assert answer(200, "{\"id\":\"7\"}") == Ok("7")
   assert answer(201, "{\"id\":\"7\"}") == Ok("7")
   assert answer(299, "{\"id\":\"7\"}") == Ok("7")
 }
 
-/// A 204 endpoint never runs a decoder.
 pub fn no_content_skips_decoding_test() {
   assert rest.response(nothing(), status: 204, headers: [], body: <<>>)
     == Ok(Nil)
@@ -418,15 +382,12 @@ pub fn no_content_skips_decoding_test() {
     == Ok(Nil)
 }
 
-/// No body on a route that is supposed to return one is a real signal.
 pub fn an_empty_body_on_a_decoding_call_is_malformed_test() {
   let assert Error(error.Malformed(error.DecodeFailure(raw:, ..))) =
     rest.response(create_message(), status: 204, headers: [], body: <<>>)
   assert raw == ""
 }
 
-/// Discord returns its error object on some 2xx paths, and the raw text is the
-/// only way to tell a shape change from a decoder bug.
 pub fn a_2xx_of_the_wrong_shape_is_malformed_test() {
   let payload = "{\"code\":50013,\"message\":\"Missing Permissions\"}"
   let assert Error(error.Malformed(error.DecodeFailure(raw:, ..))) =
@@ -434,7 +395,6 @@ pub fn a_2xx_of_the_wrong_shape_is_malformed_test() {
   assert raw == payload
 }
 
-/// A call has exactly one error type.
 pub fn a_non_2xx_is_classified_by_its_body_test() {
   let assert Error(error.Discord(status:, code:, message:, fields: [], ..)) =
     answer(404, "{\"code\":10003,\"message\":\"Unknown Channel\"}")
@@ -457,16 +417,12 @@ pub fn a_429_keeps_its_retry_after_test() {
   assert limit.scope == SharedScope
 }
 
-/// A Cloudflare block answers in HTML. Reporting a JSON decode error would
-/// bury the real cause.
 pub fn an_html_body_is_opaque_test() {
   let assert Error(error.Opaque(status: 502, body:, ..)) =
     answer(502, "<html><body>bad gateway</body></html>")
   assert string.contains(body, "bad gateway")
 }
 
-/// Discord speaks UTF-8 everywhere, so this came from something in between.
-/// Reading the bytes as an empty body would report them as an empty one.
 pub fn a_body_that_is_not_text_says_so_test() {
   assert rest.response(
       create_message(),
@@ -481,8 +437,6 @@ pub fn a_body_that_is_not_text_says_so_test() {
     ))
 }
 
-/// The same on a 2xx, where the alternative was a JSON decode error blaming
-/// the decoder for bytes that were never text.
 pub fn a_2xx_body_that_is_not_text_says_so_test() {
   assert rest.response(create_message(), status: 200, headers: [], body: <<
       0xFF,
@@ -492,19 +446,16 @@ pub fn a_2xx_body_that_is_not_text_says_so_test() {
     == Error(error.NotText(status: 200, content_type: None, bytes: 3))
 }
 
-/// `string.inspect` ignores opaqueness, so the token lives behind a closure.
 pub fn inspecting_a_config_does_not_leak_the_token_test() {
   let printed = string.inspect(config())
   assert !string.contains(printed, token)
   assert !string.contains(printed, "s3cret")
 }
 
-/// A `Call` holds no secret, so it can be logged, persisted or replayed.
 pub fn a_call_does_not_carry_the_token_test() {
   assert !string.contains(string.inspect(create_message()), "s3cret")
 }
 
-/// The one place the token is allowed to appear.
 pub fn the_token_reaches_the_authorization_header_test() {
   assert header(create_message(), "authorization") == Ok("Bot " <> token)
 }

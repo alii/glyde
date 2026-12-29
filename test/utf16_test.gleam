@@ -3,7 +3,6 @@ import gleam/list
 import gleam/string
 import glyde/internal/utf16
 
-// Written as escapes so the code points are countable in the source.
 const combining_accent = "e\u{0301}"
 
 const precomposed_accent = "\u{00E9}"
@@ -22,7 +21,6 @@ pub fn ascii_counts_one_each_test() {
   assert utf16.length("hello") == 5
 }
 
-/// Discord counts UTF-16 code units. The three counts agree only on ASCII.
 pub fn the_three_lengths_test() {
   let rows = [
     #("hello", 5, 5, 5),
@@ -41,23 +39,17 @@ pub fn the_three_lengths_test() {
   })
 }
 
-/// The two accents look identical and are different lengths to Discord, so
-/// glyde reports what will be sent rather than normalising.
 pub fn composed_and_decomposed_differ_test() {
   assert utf16.length(precomposed_accent) == 1
   assert utf16.length(combining_accent) == 2
 }
 
-/// `string.replace` matches grapheme clusters and CRLF is one, so stripping
-/// "\r" from a CRLF pair leaves a header injection wide open.
 pub fn string_replace_is_grapheme_aware_test() {
   let evil = "file\r\nX-Injected: yes.png"
   assert string.replace(evil, "\r", "") == evil
 
-  // "\n" alone still matches the tail of the cluster.
   assert string.replace(evil, "\n", "") == "file\rX-Injected: yes.png"
 
-  // The trap is in `replace`, not in the segmentation.
   assert string.to_graphemes("a\r\nb") == ["a", "\r\n", "b"]
   assert string.length("a\r\nb") == 3
 }

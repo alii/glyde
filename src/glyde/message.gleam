@@ -1,17 +1,3 @@
-//// Messages: what arrives, what to send, and every endpoint that acts on one.
-////
-//// A `Draft` builds the create body, an `Edit` the patch body. `send`,
-//// `reply`, `edit`, `delete`, `react` and `pin` take a whole `Message` where
-//// they can, so the ids come from the value you already hold; each has an
-//// `_id` variant for a caller who only has ids.
-////
-//// `content`, `embeds`, `attachments` and `components` arrive EMPTY, not
-//// absent, without the MESSAGE_CONTENT intent. Nothing tells that apart from a
-//// genuinely empty message.
-////
-//// MESSAGE_UPDATE does not carry a `Message`, whatever the docs say. Use
-//// `update_decoder`, never `decoder`, on that event.
-
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
@@ -40,61 +26,40 @@ pub type Message {
   Message(
     id: id.MessageId,
     channel_id: id.ChannelId,
-    /// A gateway extra. Absent in DMs and on ephemeral messages.
     guild_id: Option(id.GuildId),
-    /// Not a real user when `webhook_id` is set: id, username and avatar only.
     author: user.User,
-    /// A gateway extra with no `user` key: the author is the field above.
     member: Option(member.GuildMember),
-    /// EMPTY, not absent, when the app lacks the MESSAGE_CONTENT intent.
     content: String,
-    /// ISO-8601.
     timestamp: String,
-    /// Null means never edited.
     edited_timestamp: Option(String),
-    /// Always false on MESSAGE_UPDATE, whatever the original message was.
     tts: Bool,
     mention_everyone: Bool,
     mentions: List(Mention),
     mention_roles: List(id.RoleId),
-    /// Crossposted messages only, and only from public text channels.
     mention_channels: List(ChannelMention),
     attachments: List(attachment.Attachment),
     embeds: List(embed.Embed),
-    /// Absent when there are none, and from message search results.
     reactions: List(Reaction),
-    /// `None` when there was none, and when the one sent was too big to hold.
-    /// Always send `StringNonce`, whatever arrived here.
     nonce: Option(Nonce),
     pinned: Bool,
-    /// The only reliable webhook test: `author.bot` is true of bots too.
     webhook_id: Option(id.WebhookId),
     type_: MessageType,
     application_id: Option(id.ApplicationId),
     flags: MessageFlags,
     message_reference: Option(MessageReference),
-    /// `Absent` is never fetched, `Null` is deleted, the only signal a reply
-    /// bot gets. Use `referenced` if you do not care which.
     referenced_message: Field(Message),
     thread: Option(channel.Channel),
     components: List(component.Component),
     sticker_items: List(StickerItem),
-    /// Approximate, with gaps and duplicates. Ordering only.
     position: Option(Int),
+    actor: Option(user.User),
   )
 }
 
-/// Discord splices `member` into each element of `mentions`.
 pub type Mention {
   Mention(user: user.User, member: Option(member.GuildMember))
 }
 
-/// Discord echoes back whatever was sent, so both exist for reading. Always
-/// SEND a `StringNonce`: it is a dedup key, and a number can be reinterpreted.
-///
-/// There is no variant for a nonce too big to hold, because this type is also
-/// what a create sends: a lost value has to read as `None` and omit the key,
-/// not encode as a null Discord would take for an instruction.
 pub type Nonce {
   StringNonce(String)
   IntNonce(Int)
@@ -113,8 +78,6 @@ pub type StickerItem {
   StickerItem(id: id.StickerId, name: String, format_type: StickerFormat)
 }
 
-/// Discord's sticker format table. A value this build has no name for fails
-/// the decode.
 pub type StickerFormat {
   PngSticker
   ApngSticker
@@ -124,14 +87,11 @@ pub type StickerFormat {
 
 pub type Reaction {
   Reaction(
-    /// Normal and super reactions added together.
     count: Int,
     count_details: ReactionCountDetails,
     me: Bool,
     me_burst: Bool,
-    /// A PARTIAL emoji, with a null `id` for a unicode reaction.
     emoji: emoji.Emoji,
-    /// Hex colours for the super-reaction burst, with no leading `#`.
     burst_colors: List(String),
   )
 }
@@ -140,10 +100,6 @@ pub type ReactionCountDetails {
   ReactionCountDetails(burst: Int, normal: Int)
 }
 
-/// Discord's two kinds of reaction, one type for both the gateway events and
-/// the `type` query parameter on the reactions route. A burst reaction is the
-/// animated "super reaction" a Nitro subscriber can send. A value this build
-/// has no name for fails the decode.
 pub type ReactionType {
   NormalReaction
   BurstReaction
@@ -151,28 +107,18 @@ pub type ReactionType {
 
 pub type MessageReference {
   MessageReference(
-    /// Absent reads as DEFAULT. A value this build has no name for fails the
-    /// decode.
     type_: MessageReferenceType,
-    /// Absent on CHANNEL_FOLLOW_ADD and THREAD_CREATED, which reference a
-    /// channel and not a message.
     message_id: Option(id.MessageId),
     channel_id: Option(id.ChannelId),
     guild_id: Option(id.GuildId),
   )
 }
 
-/// A value this build has no name for fails the decode.
 pub type MessageReferenceType {
-  /// Replies, crossposts, pins and thread starters. Populates
-  /// `referenced_message`.
   DefaultReference
-  /// Forwards. Populates `message_snapshots`, which is not modelled.
   ForwardReference
 }
 
-/// 0 to 46, with holes at 13, 30, 33 to 35, 40 to 43 and 45. Never index this
-/// by position. A value this build has no name for fails the decode.
 pub type MessageType {
   DefaultMessage
   RecipientAdd
@@ -306,7 +252,6 @@ pub fn message_type_to_json(value: MessageType) -> Json {
   json.int(message_type_to_int(value))
 }
 
-/// Whether `DELETE /channels/{id}/messages/{id}` accepts this message.
 pub fn is_deletable(value: MessageType) -> Bool {
   case value {
     RecipientAdd
@@ -432,7 +377,6 @@ pub type MessageFlag {
   SuppressNotifications
   IsVoiceMessage
   HasSnapshot
-  /// Once set on a message this can never be removed.
   IsComponentsV2
 }
 
@@ -515,6 +459,7 @@ pub fn decoder() -> Decoder(Message) {
   use components <- wire.known_list_field("components", component.decoder())
   use sticker_items <- wire.list_field("sticker_items", sticker_item_decoder())
   use position <- wire.opt_field("position", wire.integer())
+  use actor <- wire.opt_field("actor", user.decoder())
   decode.success(Message(
     id:,
     channel_id:,
@@ -544,20 +489,16 @@ pub fn decoder() -> Decoder(Message) {
     components:,
     sticker_items:,
     position:,
+    actor:,
   ))
 }
 
-/// The user object is not nested: the spliced `member` sits beside its keys.
 pub fn mention_decoder() -> Decoder(Mention) {
   use user <- decode.then(user.decoder())
   use member <- wire.opt_field("member", member.decoder())
   decode.success(Mention(user:, member:))
 }
 
-/// Total on purpose. `wire.integer` rejects a number too big to hold exactly,
-/// and `decode.optional_field` passes that failure up, so without the last
-/// alternative an oversized nonce would sink the whole message. Past 2^53-1
-/// the low digits are already gone, so `None` is all there is to hand back.
 pub fn nonce_decoder() -> Decoder(Option(Nonce)) {
   decode.one_of(
     decode.string |> decode.map(fn(text) { Some(StringNonce(text)) }),
@@ -600,8 +541,6 @@ pub fn sticker_item_decoder() -> Decoder(StickerItem) {
   decode.success(StickerItem(id:, name:, format_type:))
 }
 
-/// The super-reaction fields are documented as required and are missing from
-/// cached or replayed payloads, so they default.
 pub fn reaction_decoder() -> Decoder(Reaction) {
   use count <- wire.int_field("count", 0)
   use count_details <- wire.defaulted_field(
@@ -630,7 +569,6 @@ pub fn reaction_count_details_decoder() -> Decoder(ReactionCountDetails) {
 }
 
 pub fn message_reference_decoder() -> Decoder(MessageReference) {
-  // Absent means DEFAULT.
   use type_ <- wire.type_or(
     "type",
     message_reference_type_from_int,
@@ -643,7 +581,6 @@ pub fn message_reference_decoder() -> Decoder(MessageReference) {
   decode.success(MessageReference(type_:, message_id:, channel_id:, guild_id:))
 }
 
-/// `referenced_message` collapsed to an `Option`.
 pub fn referenced(message: Message) -> Option(Message) {
   case message.referenced_message {
     Present(value) -> Some(value)
@@ -655,20 +592,16 @@ pub fn mentioned_users(message: Message) -> List(user.User) {
   list.map(message.mentions, fn(mention) { mention.user })
 }
 
-/// `author.bot` is true of ordinary bots too, so it is a different question.
 pub fn is_from_webhook(message: Message) -> Bool {
   message.webhook_id != None
 }
 
-/// The MESSAGE_UPDATE payload, which is NOT a message object: an embed unfurl
-/// sends four keys. `message` is `Some` only when a full object arrived.
 pub type MessageUpdate {
   MessageUpdate(
     id: id.MessageId,
     channel_id: id.ChannelId,
     guild_id: Option(id.GuildId),
     message: Option(Message),
-    /// The whole payload, for reaching the partial fields.
     raw: Dynamic,
   )
 }
@@ -677,10 +610,6 @@ pub fn update_decoder() -> Decoder(MessageUpdate) {
   use id <- decode.field("id", id.decoder())
   use channel_id <- decode.field("channel_id", id.decoder())
   use guild_id <- wire.opt_field("guild_id", id.decoder())
-  // `author` is the only key besides the two ids that `decoder` requires, so
-  // its presence is what tells a full update from a partial one. Deciding on a
-  // failed decode instead would file a full update that changed shape as a
-  // partial and report nothing.
   use full <- wire.present_field("author")
   use message <- decode.then(case full {
     True -> decoder() |> decode.map(Some)
@@ -690,8 +619,6 @@ pub fn update_decoder() -> Decoder(MessageUpdate) {
   decode.success(MessageUpdate(id:, channel_id:, guild_id:, message:, raw:))
 }
 
-/// One entry from the pins API. The timestamp belongs to the pin, not to the
-/// message.
 pub type PinnedMessage {
   PinnedMessage(pinned_at: String, message: Message)
 }
@@ -712,23 +639,14 @@ pub fn pin_list_decoder() -> Decoder(PinList) {
   decode.success(PinList(items:, has_more:))
 }
 
-// -- Draft: the create body --------------------------------------------------
-
-/// A reply or a forward, sent as `message_reference`.
 pub type Reference {
   Reply(
     message_id: id.MessageId,
-    /// Discord infers the current channel when this is `None`.
     channel_id: Option(id.ChannelId),
     guild_id: Option(id.GuildId),
-    /// False turns a reply to a deleted message into a plain message rather
-    /// than a 400. Discord's own default is true.
     fail_if_not_exists: Bool,
   )
 
-  /// Only DEFAULT, REPLY, CHAT_INPUT_COMMAND and CONTEXT_MENU_COMMAND messages
-  /// can be forwarded, and the app has to be able to read the content or
-  /// Discord answers error code 160014.
   Forward(
     message_id: id.MessageId,
     channel_id: id.ChannelId,
@@ -764,41 +682,24 @@ fn reference_type(value: Reference) -> Json {
   })
 }
 
-/// `POST /channels/{c}/messages`. Discord needs at least one of `content`,
-/// `embeds`, `sticker_ids`, `components`, a file or a poll, unless it is a
-/// forward. Not checked here: Discord's 400 names the bad fields.
 pub type Draft {
   Draft(
-    /// Max 2000 characters.
     content: Option(String),
-    /// Max 10, and 6000 characters across all of them.
     embeds: List(Embed),
     components: List(component.Component),
-    /// Max 3.
     sticker_ids: List(id.StickerId),
-    /// Drives both the `attachments` array and the `files[n]` parts.
     files: List(File),
-    /// `None` is Discord's default: parse and deliver every mention in the
-    /// content. A decision, not an absence.
     allowed_mentions: Option(AllowedMentions),
     reference: Option(Reference),
     tts: Bool,
-    /// Discord ignores `enforce_nonce` without a nonce, so the two are one
-    /// value and the inert combination cannot be built.
     nonce: NoncePolicy,
-    /// Only SUPPRESS_EMBEDS, SUPPRESS_NOTIFICATIONS, IS_VOICE_MESSAGE and
-    /// IS_COMPONENTS_V2 can be set on a create.
     flags: MessageFlags,
   )
 }
 
-/// Whether the create carries a nonce, and what Discord should do with it.
 pub type NoncePolicy {
   NoNonce
 
-  /// Max 25 characters. Always send a `StringNonce`. `enforce` makes the
-  /// create idempotent for a few minutes: a second POST with the same nonce
-  /// returns the first message instead of posting twice.
   UseNonce(value: Nonce, enforce: Bool)
 }
 
@@ -816,20 +717,14 @@ const empty =
     flags: no_flags,
   )
 
-/// An empty draft, to pipe setters onto.
 pub fn new() -> Draft {
   empty
 }
 
-/// `new() |> content(content)`, since most messages start with words.
 pub fn text(content: String) -> Draft {
   Draft(..new(), content: Some(content))
 }
 
-/// A draft with this message's content, embeds, components, stickers and
-/// the flags a create may set. Attachments do not carry: a received one is a
-/// URL, a draft's is bytes. The receive-only parts of an embed (type,
-/// provider, video, proxy urls) come along and are dropped by `embed.to_json`.
 pub fn redraft(message: Message) -> Draft {
   Draft(
     ..new(),
@@ -844,8 +739,6 @@ pub fn redraft(message: Message) -> Draft {
   )
 }
 
-// IS_VOICE_MESSAGE is settable too, but only with the audio file beside it,
-// and files do not carry.
 fn settable_on_create(received: MessageFlags) -> MessageFlags {
   [SuppressEmbeds, SuppressNotifications, IsComponentsV2]
   |> list.filter(fn(flag) { has_flag(received, flag) })
@@ -860,29 +753,22 @@ pub fn embed(draft: Draft, embed: Embed) -> Draft {
   Draft(..draft, embeds: list.append(draft.embeds, [embed]))
 }
 
-/// `to_body` writes the matching `attachments` entry, so an embed can point
-/// at it with `attachment://{filename}`.
 pub fn attach(draft: Draft, file: File) -> Draft {
   Draft(..draft, files: list.append(draft.files, [file]))
 }
 
-/// One top-level component, so an action row at a time.
 pub fn component(draft: Draft, component: component.Component) -> Draft {
   Draft(..draft, components: list.append(draft.components, [component]))
 }
 
-/// Discord takes at most 3.
 pub fn sticker(draft: Draft, sticker: id.StickerId) -> Draft {
   Draft(..draft, sticker_ids: list.append(draft.sticker_ids, [sticker]))
 }
 
-/// Without this Discord pings every mention in the content.
 pub fn allowed_mentions(draft: Draft, policy: AllowedMentions) -> Draft {
   Draft(..draft, allowed_mentions: Some(policy))
 }
 
-/// Make it a reply. `fail_if_not_exists` stays at Discord's default, so
-/// replying to a message that has since been deleted is a 400.
 pub fn reply_to(draft: Draft, message_id: id.MessageId) -> Draft {
   Draft(
     ..draft,
@@ -895,8 +781,6 @@ pub fn reply_to(draft: Draft, message_id: id.MessageId) -> Draft {
   )
 }
 
-/// Make it a forward. Discord accepts `new() |> forward_of(..)` on its own: a
-/// forward needs no content.
 pub fn forward_of(
   draft: Draft,
   message_id: id.MessageId,
@@ -912,18 +796,14 @@ pub fn forward_of(
   )
 }
 
-/// Read aloud by the client to anyone with the channel open.
 pub fn tts(draft: Draft) -> Draft {
   Draft(..draft, tts: True)
 }
 
-/// No link previews. The other create-time flags are IS_VOICE_MESSAGE and
-/// IS_COMPONENTS_V2; set those on `flags` directly.
 pub fn suppress_embeds(draft: Draft) -> Draft {
   with(draft, SuppressEmbeds)
 }
 
-/// Delivered without a push or desktop notification, mentions included.
 pub fn silent(draft: Draft) -> Draft {
   with(draft, SuppressNotifications)
 }
@@ -932,20 +812,14 @@ fn with(draft: Draft, flag: MessageFlag) -> Draft {
   Draft(..draft, flags: with_flag(draft.flags, flag))
 }
 
-/// A nonce Discord echoes back on MESSAGE_CREATE, enforced, so a retried POST
-/// returns the first message rather than posting twice. The safe one is the
-/// short name on purpose: a retry is the reason to reach for a nonce at all.
 pub fn with_nonce(draft: Draft, value: Nonce) -> Draft {
   Draft(..draft, nonce: UseNonce(value:, enforce: True))
 }
 
-/// A nonce only for correlating MESSAGE_CREATE back to the create. Discord
-/// does not dedupe on it, so a retried POST posts a second message.
 pub fn with_correlation_nonce(draft: Draft, value: Nonce) -> Draft {
   Draft(..draft, nonce: UseNonce(value:, enforce: False))
 }
 
-/// A ready-to-send body, files already paired to their `attachments` entries.
 pub fn to_body(draft: Draft) -> Body {
   case draft.files {
     [] -> body.json(create_fields(draft))
@@ -977,34 +851,22 @@ fn create_fields(draft: Draft) -> List(#(String, Json)) {
       wire.put_list(wire.opt_list(draft.sticker_ids), id.to_json),
     ),
     #("attachments", attachment.new_attachments_field(draft.files)),
-    #("flags", flags_field(draft.flags)),
+    #("flags", flags_field(flags_for(draft.flags, draft.components))),
     #("enforce_nonce", enforcement(draft.nonce)),
   ])
 }
 
-// -- Edit: the patch body ----------------------------------------------------
-
-/// `PATCH /channels/{c}/messages/{m}`. The `attachments` array has to name
-/// every attachment that survives the edit, so it and the uploads are one
-/// field.
 pub type Edit {
   Edit(
     content: Field(String),
-    /// `Null` sends `null`. `Present([])` empties the list, which is what
-    /// IS_COMPONENTS_V2 requires: it wants `[]` specifically, not `null`.
     embeds: Field(List(Embed)),
     components: Field(List(component.Component)),
-    /// SUPPRESS_EMBEDS can be set and unset. IS_COMPONENTS_V2 can only be
-    /// set, and never comes off that message again.
     flags: Field(MessageFlags),
-    /// Not optional. An edit that leaves it out re-parses the content with
-    /// Discord's defaults, whatever the message was sent with.
     allowed_mentions: AllowedMentions,
     attachments: EditAttachments,
   )
 }
 
-/// The only `Edit` constructor: the mention policy is not optional.
 pub fn new_edit(mentions: AllowedMentions) -> Edit {
   Edit(
     content: Absent,
@@ -1016,7 +878,6 @@ pub fn new_edit(mentions: AllowedMentions) -> Edit {
   )
 }
 
-/// A ready-to-send body for a `PATCH`, files included.
 pub fn edit_body(edit: Edit) -> Body {
   case edit_files(edit) {
     [] -> body.json(edit_fields(edit))
@@ -1029,23 +890,29 @@ fn edit_fields(edit: Edit) -> List(#(String, Json)) {
   wire.entries(edit_entries(edit))
 }
 
-/// The edit keys before the absent ones are dropped. Public because the
-/// interaction callback nests the same six keys under `data`.
 pub fn edit_entries(edit: Edit) -> List(#(String, Field(Json))) {
   [
     #("content", wire.put(edit.content, json.string)),
     #("embeds", wire.put_list(edit.embeds, embed.to_json)),
-    #("flags", wire.put(edit.flags, flags.to_json)),
+    #("flags", wire.put(edit_flags(edit), flags.to_json)),
     #("allowed_mentions", mention_policy(edit)),
     #("components", wire.put_list(edit.components, component.to_json)),
     #("attachments", attachment.attachments_field(edit.attachments)),
   ]
 }
 
-/// The `allowed_mentions` entry for an edit, written only when the edit
-/// touches `content` or `components`, which are what Discord re-parses
-/// mentions from. Sending it otherwise breaks suppressing embeds on somebody
-/// else's message, which Discord refuses it on.
+fn edit_flags(edit: Edit) -> Field(MessageFlags) {
+  case edit.components {
+    Present(components) ->
+      case component.needs_v2(components), edit.flags {
+        True, Present(chosen) -> Present(with_flag(chosen, IsComponentsV2))
+        True, _ -> Present(message_flags(of: [IsComponentsV2]))
+        False, chosen -> chosen
+      }
+    _ -> edit.flags
+  }
+}
+
 fn mention_policy(edit: Edit) -> Field(Json) {
   case field.is_absent(edit.content) && field.is_absent(edit.components) {
     True -> Absent
@@ -1053,19 +920,25 @@ fn mention_policy(edit: Edit) -> Field(Json) {
   }
 }
 
-/// The files the multipart body has to carry, in `files[n]` order.
 pub fn edit_files(edit: Edit) -> List(File) {
   attachment.added_files(edit.attachments)
 }
 
-/// `POST /channels/{c}/messages/bulk-delete`. Two to 100 ids, none older than
-/// 14 days, or Discord rejects the whole batch.
 pub fn bulk_delete_body(messages: List(id.MessageId)) -> Body {
   body.json([#("messages", json.array(messages, id.to_json))])
 }
 
-/// No flags set is an absence, not a zero. Public because a create and an
-/// interaction callback both write the key this way.
+@internal
+pub fn flags_for(
+  chosen: MessageFlags,
+  components: List(component.Component),
+) -> MessageFlags {
+  case component.needs_v2(components) {
+    True -> with_flag(chosen, IsComponentsV2)
+    False -> chosen
+  }
+}
+
 pub fn flags_field(value: MessageFlags) -> Field(Json) {
   case flags.to_int(value) {
     0 -> Absent
@@ -1080,8 +953,6 @@ fn nonce(policy: NoncePolicy) -> Field(Json) {
   }
 }
 
-/// Never written on its own: Discord ignores `enforce_nonce` with no nonce
-/// beside it, and false is its default.
 fn enforcement(policy: NoncePolicy) -> Field(Json) {
   case policy {
     NoNonce | UseNonce(enforce: False, ..) -> Absent
@@ -1089,22 +960,12 @@ fn enforcement(policy: NoncePolicy) -> Field(Json) {
   }
 }
 
-// -- Endpoints ---------------------------------------------------------------
-
-/// Where in a channel's history to read. One value, not three optional fields,
-/// because Discord rejects two cursors on one request.
 pub type MessageCursor {
-  /// Centred on a message, returning the ones either side of it.
   Around(id.MessageId)
-  /// Older than a message.
   Before(id.MessageId)
-  /// Newer than a message.
   After(id.MessageId)
 }
 
-/// `GET /channels/{channel.id}/messages`, as Get Channel Messages. `None` is
-/// no cursor, which Discord reads as the newest messages. Discord caps `limit`
-/// at 100 and defaults it to 50.
 pub fn list(
   api: api.Api,
   channel: id.ChannelId,
@@ -1114,7 +975,6 @@ pub fn list(
   api.execute(api, list_call(channel, cursor:, limit:))
 }
 
-/// The `Call` for [list], for building the request without sending it.
 pub fn list_call(
   channel: id.ChannelId,
   cursor cursor: Option(MessageCursor),
@@ -1135,7 +995,6 @@ fn cursor_param(cursor: Option(MessageCursor)) -> List(query.Param) {
   }
 }
 
-/// `GET /channels/{channel.id}/messages/{message.id}`, as Get Channel Message.
 pub fn get(
   api: api.Api,
   channel: id.ChannelId,
@@ -1144,12 +1003,10 @@ pub fn get(
   api.execute(api, get_call(channel, message))
 }
 
-/// The `Call` for [get], for building the request without sending it.
 pub fn get_call(channel: id.ChannelId, message: id.MessageId) -> Call(Message) {
   rest.get(message_at(channel, message), rest.Decoded(decoder()))
 }
 
-/// `POST /channels/{channel.id}/messages`, as Create Message.
 pub fn send(
   api: api.Api,
   channel: id.ChannelId,
@@ -1158,13 +1015,10 @@ pub fn send(
   api.execute(api, send_call(channel, draft))
 }
 
-/// The bare `Call`, for driving `glyde/rest` yourself.
 pub fn send_call(channel: id.ChannelId, draft: Draft) -> Call(Message) {
   rest.post(messages_at(channel), to_body(draft), rest.Decoded(decoder()))
 }
 
-/// `send(api, to.channel_id, draft |> reply_to(to.id))`, so Discord shows it
-/// attached to the message rather than as a bare post.
 pub fn reply(
   api: api.Api,
   to: Message,
@@ -1173,12 +1027,10 @@ pub fn reply(
   api.execute(api, reply_call(to, draft))
 }
 
-/// The `Call` for `reply`, for building the request without sending it.
 pub fn reply_call(to: Message, draft: Draft) -> Call(Message) {
   send_call(to.channel_id, reply_to(draft, to.id))
 }
 
-/// `PATCH /channels/{channel.id}/messages/{message.id}`, as Edit Message.
 pub fn edit(
   api: api.Api,
   msg: Message,
@@ -1187,12 +1039,10 @@ pub fn edit(
   api.execute(api, edit_call(msg, edit))
 }
 
-/// The `Call` for `edit`, for building the request without sending it.
 pub fn edit_call(msg: Message, edit: Edit) -> Call(Message) {
   edit_id_call(msg.channel_id, msg.id, edit)
 }
 
-/// `edit` for a caller who only has the ids.
 pub fn edit_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1202,7 +1052,6 @@ pub fn edit_id(
   api.execute(api, edit_id_call(channel, message, edit))
 }
 
-/// The bare `Call`, for driving `glyde/rest` yourself.
 pub fn edit_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1215,19 +1064,14 @@ pub fn edit_id_call(
   )
 }
 
-/// `DELETE /channels/{channel.id}/messages/{message.id}`, as Delete Message.
 pub fn delete(api: api.Api, msg: Message) -> Result(Nil, api.CallFailure) {
   api.execute(api, delete_call(msg))
 }
 
-/// The `Call` for [delete], for building the request without sending it.
 pub fn delete_call(msg: Message) -> Call(Nil) {
   delete_id_call(msg.channel_id, msg.id)
 }
 
-/// `delete` for a caller who only has the ids. Discord splits this route into
-/// three buckets by the target's age and reports none of it in the headers
-/// (discord-api-docs#1092, #1295), so `route.Aged` carries the age.
 pub fn delete_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1236,21 +1080,14 @@ pub fn delete_id(
   api.execute(api, delete_id_call(channel, message))
 }
 
-/// The `Call` for [delete_id], for building the request without sending it.
 pub fn delete_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
 ) -> Call(Nil) {
   rest.delete(message_at(channel, message), rest.NoContent(Nil))
-  // `id.from_string` does not validate, so the id may not be a snowflake.
-  // Discord's epoch is the safe answer: slowest bucket, and outside the
-  // bulk-delete window.
   |> rest.age_bucket(id.created_at_ms_or(message, default: id.discord_epoch_ms))
 }
 
-/// `POST /channels/{channel.id}/messages/bulk-delete`, as Bulk Delete
-/// Messages. Discord takes 2 to 100 ids and rejects the whole request if any
-/// message is over two weeks old.
 pub fn bulk_delete(
   api: api.Api,
   channel: id.ChannelId,
@@ -1259,7 +1096,6 @@ pub fn bulk_delete(
   api.execute(api, bulk_delete_call(channel, messages))
 }
 
-/// The `Call` for [bulk_delete], for building the request without sending it.
 pub fn bulk_delete_call(
   channel: id.ChannelId,
   messages: List(id.MessageId),
@@ -1271,30 +1107,22 @@ pub fn bulk_delete_call(
   )
 }
 
-/// The `{emoji}` in a reaction path. Only ever decoded text, so a value that
-/// is already percent-encoded cannot be handed in and encoded twice.
 pub opaque type ReactionEmoji {
   ReactionEmoji(param: String)
 }
 
-/// A standard emoji, written as the characters themselves: `"🔥"`.
 pub fn unicode_emoji(text: String) -> ReactionEmoji {
   ReactionEmoji(text)
 }
 
-/// A custom guild emoji, which Discord wants as `name:id`. The colon is
-/// percent-encoded on the way out, which Discord accepts.
 pub fn custom_emoji(emoji: id.EmojiId, name: String) -> ReactionEmoji {
   ReactionEmoji(name <> ":" <> id.to_string(emoji))
 }
 
-/// A custom emoji whose name you do not have. Discord reads only the id, so
-/// the name goes out as the literal `e`.
 pub fn custom_emoji_by_id(emoji: id.EmojiId) -> ReactionEmoji {
   ReactionEmoji("e:" <> id.to_string(emoji))
 }
 
-/// An emoji that came off the wire, from a reaction event or a component.
 pub fn reaction_emoji(emoji: Emoji) -> ReactionEmoji {
   case emoji {
     Unicode(name:) -> unicode_emoji(name)
@@ -1303,12 +1131,10 @@ pub fn reaction_emoji(emoji: Emoji) -> ReactionEmoji {
   }
 }
 
-/// Through this module's own table, so the two numbers are written once.
 fn reaction_type(kind: ReactionType) -> String {
   int.to_string(reaction_type_to_int(kind))
 }
 
-/// `PUT .../reactions/{emoji}/@me`, as Create Reaction.
 pub fn react(
   api: api.Api,
   msg: Message,
@@ -1317,12 +1143,10 @@ pub fn react(
   api.execute(api, react_call(msg, emoji))
 }
 
-/// The `Call` for [react], for building the request without sending it.
 pub fn react_call(msg: Message, emoji: ReactionEmoji) -> Call(Nil) {
   react_id_call(msg.channel_id, msg.id, emoji)
 }
 
-/// `react` for a caller who only has the ids.
 pub fn react_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1332,7 +1156,6 @@ pub fn react_id(
   api.execute(api, react_id_call(channel, message, emoji))
 }
 
-/// The `Call` for [react_id], for building the request without sending it.
 pub fn react_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1345,7 +1168,6 @@ pub fn react_id_call(
   )
 }
 
-/// `DELETE .../reactions/{emoji}/@me`, as Delete Own Reaction.
 pub fn unreact(
   api: api.Api,
   msg: Message,
@@ -1354,12 +1176,10 @@ pub fn unreact(
   api.execute(api, unreact_call(msg, emoji))
 }
 
-/// The `Call` for [unreact], for building the request without sending it.
 pub fn unreact_call(msg: Message, emoji: ReactionEmoji) -> Call(Nil) {
   unreact_id_call(msg.channel_id, msg.id, emoji)
 }
 
-/// `unreact` for a caller who only has the ids.
 pub fn unreact_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1369,7 +1189,6 @@ pub fn unreact_id(
   api.execute(api, unreact_id_call(channel, message, emoji))
 }
 
-/// The `Call` for [unreact_id], for building the request without sending it.
 pub fn unreact_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1381,7 +1200,6 @@ pub fn unreact_id_call(
   )
 }
 
-/// `DELETE .../reactions/{emoji}/{user.id}`, as Delete User Reaction.
 pub fn remove_reaction(
   api: api.Api,
   msg: Message,
@@ -1391,8 +1209,6 @@ pub fn remove_reaction(
   api.execute(api, remove_reaction_call(msg, emoji, user))
 }
 
-/// The `Call` for [remove_reaction], for building the request without sending
-/// it.
 pub fn remove_reaction_call(
   msg: Message,
   emoji: ReactionEmoji,
@@ -1401,7 +1217,6 @@ pub fn remove_reaction_call(
   remove_reaction_id_call(msg.channel_id, msg.id, emoji, user)
 }
 
-/// `remove_reaction` for a caller who only has the ids.
 pub fn remove_reaction_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1412,8 +1227,6 @@ pub fn remove_reaction_id(
   api.execute(api, remove_reaction_id_call(channel, message, emoji, user))
 }
 
-/// The `Call` for [remove_reaction_id], for building the request without
-/// sending it.
 pub fn remove_reaction_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1426,7 +1239,6 @@ pub fn remove_reaction_id_call(
   )
 }
 
-/// `GET .../reactions/{emoji}`, as Get Reactions: the users who reacted.
 pub fn reactions(
   api: api.Api,
   msg: Message,
@@ -1438,7 +1250,6 @@ pub fn reactions(
   api.execute(api, reactions_call(msg, emoji, type_:, after:, limit:))
 }
 
-/// The `Call` for [reactions], for building the request without sending it.
 pub fn reactions_call(
   msg: Message,
   emoji: ReactionEmoji,
@@ -1449,7 +1260,6 @@ pub fn reactions_call(
   reactions_id_call(msg.channel_id, msg.id, emoji, type_:, after:, limit:)
 }
 
-/// `reactions` for a caller who only has the ids.
 pub fn reactions_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1465,7 +1275,6 @@ pub fn reactions_id(
   )
 }
 
-/// The `Call` for [reactions_id], for building the request without sending it.
 pub fn reactions_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1487,7 +1296,6 @@ pub fn reactions_id_call(
   )
 }
 
-/// `DELETE .../reactions/{emoji}`, as Delete All Reactions For Emoji.
 pub fn clear_emoji_reactions(
   api: api.Api,
   msg: Message,
@@ -1496,8 +1304,6 @@ pub fn clear_emoji_reactions(
   api.execute(api, clear_emoji_reactions_call(msg, emoji))
 }
 
-/// The `Call` for [clear_emoji_reactions], for building the request without
-/// sending it.
 pub fn clear_emoji_reactions_call(
   msg: Message,
   emoji: ReactionEmoji,
@@ -1505,7 +1311,6 @@ pub fn clear_emoji_reactions_call(
   clear_emoji_reactions_id_call(msg.channel_id, msg.id, emoji)
 }
 
-/// `clear_emoji_reactions` for a caller who only has the ids.
 pub fn clear_emoji_reactions_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1515,8 +1320,6 @@ pub fn clear_emoji_reactions_id(
   api.execute(api, clear_emoji_reactions_id_call(channel, message, emoji))
 }
 
-/// The `Call` for [clear_emoji_reactions_id], for building the request
-/// without sending it.
 pub fn clear_emoji_reactions_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1525,7 +1328,6 @@ pub fn clear_emoji_reactions_id_call(
   rest.delete(reactions_at(channel, message, emoji), rest.NoContent(Nil))
 }
 
-/// `DELETE .../reactions`, as Delete All Reactions.
 pub fn clear_reactions(
   api: api.Api,
   msg: Message,
@@ -1533,14 +1335,10 @@ pub fn clear_reactions(
   api.execute(api, clear_reactions_call(msg))
 }
 
-/// The `Call` for [clear_reactions], for building the request without sending
-/// it.
 pub fn clear_reactions_call(msg: Message) -> Call(Nil) {
   clear_reactions_id_call(msg.channel_id, msg.id)
 }
 
-/// `clear_reactions` for a caller who only has the ids. Its own bucket, having
-/// no emoji to collapse at.
 pub fn clear_reactions_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1549,8 +1347,6 @@ pub fn clear_reactions_id(
   api.execute(api, clear_reactions_id_call(channel, message))
 }
 
-/// The `Call` for [clear_reactions_id], for building the request without
-/// sending it.
 pub fn clear_reactions_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1561,14 +1357,10 @@ pub fn clear_reactions_id_call(
   )
 }
 
-/// When a message was pinned. Page on with the oldest entry you just read.
 pub fn pinned_at(pin: PinnedMessage) -> channel.TimeCursor {
   channel.at_time(pin.pinned_at)
 }
 
-/// `GET /channels/{channel.id}/messages/pins`, as Get Channel Pins. Each
-/// message wrapped in its pin time; pages backwards through the order they
-/// were pinned in.
 pub fn pins(
   api: api.Api,
   channel: id.ChannelId,
@@ -1578,7 +1370,6 @@ pub fn pins(
   api.execute(api, pins_call(channel, before:, limit:))
 }
 
-/// The `Call` for [pins], for building the request without sending it.
 pub fn pins_call(
   channel: id.ChannelId,
   before before: Option(channel.TimeCursor),
@@ -1593,17 +1384,14 @@ pub fn pins_call(
   )
 }
 
-/// `PUT /channels/{channel.id}/messages/pins/{message.id}`, as Pin Message.
 pub fn pin(api: api.Api, msg: Message) -> Result(Nil, api.CallFailure) {
   api.execute(api, pin_call(msg))
 }
 
-/// The `Call` for [pin], for building the request without sending it.
 pub fn pin_call(msg: Message) -> Call(Nil) {
   pin_id_call(msg.channel_id, msg.id)
 }
 
-/// `pin` for a caller who only has the ids.
 pub fn pin_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1612,23 +1400,18 @@ pub fn pin_id(
   api.execute(api, pin_id_call(channel, message))
 }
 
-/// The `Call` for [pin_id], for building the request without sending it.
 pub fn pin_id_call(channel: id.ChannelId, message: id.MessageId) -> Call(Nil) {
   rest.put(pin_at(channel, message), body.NoBody, rest.NoContent(Nil))
 }
 
-/// `DELETE /channels/{channel.id}/messages/pins/{message.id}`, as Unpin
-/// Message.
 pub fn unpin(api: api.Api, msg: Message) -> Result(Nil, api.CallFailure) {
   api.execute(api, unpin_call(msg))
 }
 
-/// The `Call` for [unpin], for building the request without sending it.
 pub fn unpin_call(msg: Message) -> Call(Nil) {
   unpin_id_call(msg.channel_id, msg.id)
 }
 
-/// `unpin` for a caller who only has the ids.
 pub fn unpin_id(
   api: api.Api,
   channel: id.ChannelId,
@@ -1637,7 +1420,6 @@ pub fn unpin_id(
   api.execute(api, unpin_id_call(channel, message))
 }
 
-/// The `Call` for [unpin_id], for building the request without sending it.
 pub fn unpin_id_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1653,8 +1435,6 @@ fn message_at(channel: id.ChannelId, message: id.MessageId) -> List(seg.Seg) {
   list.append(messages_at(channel), [seg.id(message)])
 }
 
-/// Everything up to and including the emoji. `seg.reaction` erases it from the
-/// template, so the five routes built on this share one bucket per method.
 fn reactions_at(
   channel: id.ChannelId,
   message: id.MessageId,

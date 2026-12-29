@@ -1,13 +1,3 @@
-//// Guilds, called servers everywhere except the API. One record covers
-//// `GET /guilds/{id}`, GUILD_CREATE and GUILD_UPDATE.
-////
-//// The GUILD_CREATE-only block is one `Option`, never seven. `None` is REST,
-//// where the question does not apply; a `GatewayCreate` holding empty lists
-//// is a gateway create with nothing visible. A cache that conflates them
-//// wipes itself.
-////
-//// GUILD_CREATE and GUILD_DELETE read `unavailable` by opposite rules.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json
 import gleam/list
@@ -33,14 +23,11 @@ pub type Guild {
     id: id.GuildId,
     name: String,
     icon: Option(String),
-    /// Templates only.
     icon_hash: Option(String),
     splash: Option(String),
-    /// Only guilds with the DISCOVERABLE feature have one.
     discovery_splash: Option(String),
     owner_id: id.UserId,
     afk_channel_id: Option(id.ChannelId),
-    /// SECONDS.
     afk_timeout: Int,
     widget_enabled: Option(Bool),
     widget_channel_id: Option(id.ChannelId),
@@ -48,18 +35,13 @@ pub type Guild {
     default_message_notifications: Option(MessageNotificationLevel),
     explicit_content_filter: Option(ExplicitContentFilterLevel),
     roles: List(role.Role),
-    /// GUILD_EMOJIS_UPDATE sends a full replacement array, never a delta.
     emojis: List(emoji.GuildEmoji),
-    /// An open set of strings, so not an enum. Use `has_feature(g.features,
-    /// …)`.
     features: List(String),
     mfa_level: Option(MfaLevel),
-    /// Set when a bot created the guild.
     application_id: Option(id.ApplicationId),
     system_channel_id: Option(id.ChannelId),
     system_channel_flags: SystemChannelFlags,
     rules_channel_id: Option(id.ChannelId),
-    /// Null for everything but the largest guilds.
     max_presences: Option(Int),
     max_members: Option(Int),
     vanity_url_code: Option(String),
@@ -71,53 +53,35 @@ pub type Guild {
     public_updates_channel_id: Option(id.ChannelId),
     max_video_channel_users: Option(Int),
     max_stage_video_channel_users: Option(Int),
-    /// Only when the request asked for `with_counts`, which answers with both
-    /// or neither.
     counts: Option(ApproximateCounts),
     nsfw_level: Option(GuildNsfwLevel),
     premium_progress_bar_enabled: Bool,
     safety_alerts_channel_id: Option(id.ChannelId),
-    /// Everything GUILD_CREATE adds, all of it or none of it. `None` on a
-    /// REST guild and on GUILD_UPDATE.
     gateway_create: Option(GatewayCreate),
   )
 }
 
-/// Both counts or neither: `with_counts=true` answers with the pair, and no
-/// request produces one without the other.
 pub type ApproximateCounts {
   ApproximateCounts(members: Int, presences: Int)
 }
 
-/// The block only GUILD_CREATE sends. It arrives together, so the fields are
-/// plain: there is no guild that knows its member count and not its channels.
 pub type GatewayCreate {
   GatewayCreate(
-    /// ISO-8601, when the bot joined.
     joined_at: String,
     large: Bool,
     member_count: Int,
-    /// Partial: these voice states carry no `guild_id`.
     voice_states: List(voice_state.VoiceState),
-    /// Without the GUILD_MEMBERS intent, only the bot and the users in voice.
-    /// Truncated regardless above 75 000 members.
     members: List(member.GuildMember),
     channels: List(channel.Channel),
-    /// Active threads the bot can see, not every thread.
     threads: List(channel.Channel),
   )
 }
 
-/// GUILD_CREATE's payload is one of these. During an outage all Discord sends
-/// is the id.
 pub type MaybeAvailableGuild {
   AvailableGuild(Guild)
   OfflineGuild(id.GuildId)
 }
 
-/// `GET /users/@me/guilds`, which answers with far less than a guild: no
-/// `owner_id`, so `decoder()` rejects it. `owner` and `permissions` are
-/// relative to the requesting user and come from nowhere else.
 pub type UserGuild {
   UserGuild(
     id: id.GuildId,
@@ -125,12 +89,8 @@ pub type UserGuild {
     icon: Option(String),
     banner: Option(String),
     owner: Bool,
-    /// Guild-wide: no channel overwrites folded in.
     permissions: Option(permissions.Effective),
-    /// An open set of strings, so not an enum.
     features: List(String),
-    /// Only when the request asked for `with_counts`, which answers with both
-    /// or neither.
     counts: Option(ApproximateCounts),
   )
 }
@@ -138,9 +98,6 @@ pub type UserGuild {
 pub type Ban {
   Ban(reason: Option(String), user: user.User)
 }
-
-// The six enum fields below are open sets on the wire. A value this build has
-// no name for decodes as `None`, so a new level cannot sink a GUILD_CREATE.
 
 pub type VerificationLevel {
   NoVerification
@@ -183,8 +140,6 @@ pub type PremiumTier {
 pub type SystemChannelFlags =
   Flags(SystemChannelFlag)
 
-/// All six are suppressions, so a set bit HIDES a notice rather than turning
-/// one on.
 pub type SystemChannelFlag {
   SuppressJoinNotifications
   SuppressPremiumSubscriptions
@@ -194,7 +149,6 @@ pub type SystemChannelFlag {
   SuppressRoleSubscriptionPurchaseNotificationReplies
 }
 
-/// Discord's system-channel-flags table, 1 << 0 through 1 << 5.
 fn system_channel_flag_bit(flag: SystemChannelFlag) -> Int {
   case flag {
     SuppressJoinNotifications -> 1
@@ -209,9 +163,6 @@ fn system_channel_flag_bit(flag: SystemChannelFlag) -> Int {
 pub fn has_flag(bits: SystemChannelFlags, flag: SystemChannelFlag) -> Bool {
   flags.has_bit(bits, system_channel_flag_bit(flag))
 }
-
-// The features a bot commonly branches on. The set is open, so compare against
-// your own string for anything not here.
 
 pub const feature_community: String = "COMMUNITY"
 
@@ -229,8 +180,6 @@ pub const feature_enhanced_role_colors: String = "ENHANCED_ROLE_COLORS"
 
 pub const feature_invites_disabled: String = "INVITES_DISABLED"
 
-// The list is the whole answer, so this takes it rather than a `Guild`: a
-// `UserGuild` and an interaction's partial carry the same open set.
 pub fn has_feature(features: List(String), feature: String) -> Bool {
   list.contains(features, feature)
 }
@@ -358,7 +307,6 @@ pub fn decoder() -> Decoder(Guild) {
   use discovery_splash <- wire.opt_field("discovery_splash", decode.string)
   use owner_id <- decode.field("owner_id", id.decoder())
   use afk_channel_id <- wire.opt_field("afk_channel_id", id.decoder())
-  // 300 is Discord's own default for a guild that never set one.
   use afk_timeout <- wire.int_field("afk_timeout", 300)
   use widget_enabled <- wire.opt_field("widget_enabled", decode.bool)
   use widget_channel_id <- wire.opt_field("widget_channel_id", id.decoder())
@@ -499,11 +447,6 @@ fn approximate_counts(
   }
 }
 
-/// `joined_at` says whether this is a GUILD_CREATE: the gateway always sends
-/// it and REST never does. Keying the block on it means an intent that hides
-/// `members` cannot lose the block, and no `joined_at` is ever invented: the
-/// field is an ISO-8601 instant, and `""` is one a caller has to fail to
-/// parse.
 fn gateway_create(
   joined_at joined_at: Option(String),
   large large: Option(Bool),
@@ -525,8 +468,6 @@ fn gateway_create(
   )
 }
 
-/// GUILD_CREATE dispatches on the VALUE of `unavailable`: an available guild
-/// may still carry `"unavailable": false`.
 pub fn maybe_available_decoder() -> Decoder(MaybeAvailableGuild) {
   use unavailable <- wire.flag_field("unavailable", False)
   case unavailable {
@@ -538,8 +479,6 @@ pub fn maybe_available_decoder() -> Decoder(MaybeAvailableGuild) {
   }
 }
 
-/// `GET /users/@me/guilds`. A partial: nine keys, and `owner_id` is not one of
-/// them.
 pub fn user_guild_decoder() -> Decoder(UserGuild) {
   use id <- decode.field("id", id.decoder())
   use name <- wire.string_field("name", "")
@@ -571,17 +510,11 @@ pub fn user_guild_decoder() -> Decoder(UserGuild) {
   ))
 }
 
-/// GUILD_DELETE's payload is one of these. A `GuildOutage` is Discord losing
-/// the guild, so the cache keeps it; a `GuildGone` is the bot kicked, banned
-/// or leaving, so the cache drops it.
 pub type GuildDeparture {
   GuildOutage(id.GuildId)
   GuildGone(id.GuildId)
 }
 
-/// GUILD_DELETE dispatches on the KEY's PRESENCE, not its value: present is an
-/// outage, absent is the bot being kicked, banned or leaving. A present `null`
-/// and a present `false` are both an outage.
 pub fn departure_decoder() -> Decoder(GuildDeparture) {
   use guild_id <- decode.field("id", id.decoder())
   use unavailable <- wire.present_field("unavailable")
@@ -597,14 +530,10 @@ pub fn ban_decoder() -> Decoder(Ban) {
   decode.success(Ban(reason:, user:))
 }
 
-/// `PUT /guilds/{g}/bans/{u}`.
 pub type CreateBan {
-  /// 0 to 604800 seconds, seven days. Deletes the user's recent messages
-  /// along with the ban.
   CreateBan(delete_message_seconds: Option(Int))
 }
 
-/// A ban that leaves the user's messages where they are.
 pub fn create_ban() -> CreateBan {
   CreateBan(delete_message_seconds: None)
 }
@@ -620,14 +549,6 @@ pub fn create_ban_body(payload: CreateBan) -> body.Body {
   )
 }
 
-// -- Endpoints ---------------------------------------------------------------
-//
-// Everything here takes the guild major parameter, so two guilds get
-// independent buckets for the same endpoint. The `/users/@me/guilds` routes
-// live here too, since they return `UserGuild` and `GuildMember`.
-
-/// `GET /guilds/{guild.id}`, as Get Guild. `with_counts` adds
-/// `approximate_member_count` and `approximate_presence_count`.
 pub fn get(
   api: api.Api,
   guild: id.GuildId,
@@ -636,7 +557,6 @@ pub fn get(
   api.execute(api, get_call(guild, with_counts:))
 }
 
-/// The `Call` for [get], for building the request without sending it.
 pub fn get_call(
   guild: id.GuildId,
   with_counts with_counts: Bool,
@@ -645,8 +565,46 @@ pub fn get_call(
   |> rest.query(query.one("with_counts", with_counts, query.flag))
 }
 
-/// `GET /guilds/{guild.id}/channels`, as Get Guild Channels. Threads not
-/// included.
+pub fn member_permissions(
+  api: api.Api,
+  guild: id.GuildId,
+  user: id.UserId,
+) -> Result(permissions.Effective, api.CallFailure) {
+  api.execute(api, member_permissions_call(guild, user))
+}
+
+pub fn member_permissions_call(
+  guild: id.GuildId,
+  user: id.UserId,
+) -> Call(permissions.Effective) {
+  permissions_call(guild, [seg.lit("member"), seg.id(user)])
+}
+
+pub fn role_permissions(
+  api: api.Api,
+  guild: id.GuildId,
+  role: id.RoleId,
+) -> Result(permissions.Effective, api.CallFailure) {
+  api.execute(api, role_permissions_call(guild, role))
+}
+
+pub fn role_permissions_call(
+  guild: id.GuildId,
+  role: id.RoleId,
+) -> Call(permissions.Effective) {
+  permissions_call(guild, [seg.lit("role"), seg.id(role)])
+}
+
+fn permissions_call(
+  guild: id.GuildId,
+  whose: List(seg.Seg),
+) -> Call(permissions.Effective) {
+  rest.get(
+    [seg.lit("guilds"), seg.guild(guild), seg.lit("permissions"), ..whose],
+    rest.Decoded(permissions.computed_decoder()),
+  )
+}
+
 pub fn channels(
   api: api.Api,
   guild: id.GuildId,
@@ -654,7 +612,6 @@ pub fn channels(
   api.execute(api, channels_call(guild))
 }
 
-/// The `Call` for [channels], for building the request without sending it.
 pub fn channels_call(guild: id.GuildId) -> Call(List(channel.Channel)) {
   rest.get(
     [seg.lit("guilds"), seg.guild(guild), seg.lit("channels")],
@@ -662,7 +619,6 @@ pub fn channels_call(guild: id.GuildId) -> Call(List(channel.Channel)) {
   )
 }
 
-/// `POST /guilds/{guild.id}/channels`, as Create Guild Channel.
 pub fn create_channel(
   api: api.Api,
   guild: id.GuildId,
@@ -671,8 +627,6 @@ pub fn create_channel(
   api.execute(api, create_channel_call(guild, create))
 }
 
-/// The `Call` for [create_channel], for building the request without sending
-/// it.
 pub fn create_channel_call(
   guild: id.GuildId,
   create: channel.CreateChannel,
@@ -684,8 +638,6 @@ pub fn create_channel_call(
   )
 }
 
-/// `GET /guilds/{guild.id}/threads/active`, as List Active Guild Threads.
-/// Unpaged, so the answer is an `ActiveThreads` and not a `ThreadList`.
 pub fn active_threads(
   api: api.Api,
   guild: id.GuildId,
@@ -693,8 +645,6 @@ pub fn active_threads(
   api.execute(api, active_threads_call(guild))
 }
 
-/// The `Call` for [active_threads], for building the request without sending
-/// it.
 pub fn active_threads_call(guild: id.GuildId) -> Call(channel.ActiveThreads) {
   rest.get(
     [seg.lit("guilds"), seg.guild(guild), seg.lit("threads"), seg.lit("active")],
@@ -702,8 +652,6 @@ pub fn active_threads_call(guild: id.GuildId) -> Call(channel.ActiveThreads) {
   )
 }
 
-/// `GET /guilds/{guild.id}/bans`, as Get Guild Bans. Discord caps `limit`
-/// at 1000. Pages by user id.
 pub fn bans(
   api: api.Api,
   guild: id.GuildId,
@@ -713,7 +661,6 @@ pub fn bans(
   api.execute(api, bans_call(guild, cursor:, limit:))
 }
 
-/// The `Call` for [bans], for building the request without sending it.
 pub fn bans_call(
   guild: id.GuildId,
   cursor cursor: Option(query.Page(id.User)),
@@ -725,8 +672,6 @@ pub fn bans_call(
   )
 }
 
-/// `GET /guilds/{guild.id}/bans/{user.id}`, as Get Guild Ban. Answers 404 when
-/// the user is not banned.
 pub fn ban_for(
   api: api.Api,
   guild: id.GuildId,
@@ -735,12 +680,10 @@ pub fn ban_for(
   api.execute(api, ban_for_call(guild, user))
 }
 
-/// The `Call` for [ban_for], for building the request without sending it.
 pub fn ban_for_call(guild: id.GuildId, user: id.UserId) -> Call(Ban) {
   rest.get(ban_at(guild, user), rest.Decoded(ban_decoder()))
 }
 
-/// `PUT /guilds/{guild.id}/bans/{user.id}`, as Create Guild Ban.
 pub fn ban(
   api: api.Api,
   guild: id.GuildId,
@@ -750,7 +693,6 @@ pub fn ban(
   api.execute(api, ban_call(guild, user, ban))
 }
 
-/// The `Call` for [ban], for building the request without sending it.
 pub fn ban_call(
   guild: id.GuildId,
   user: id.UserId,
@@ -759,7 +701,6 @@ pub fn ban_call(
   rest.put(ban_at(guild, user), create_ban_body(ban), rest.NoContent(Nil))
 }
 
-/// `DELETE /guilds/{guild.id}/bans/{user.id}`, as Remove Guild Ban.
 pub fn unban(
   api: api.Api,
   guild: id.GuildId,
@@ -768,14 +709,10 @@ pub fn unban(
   api.execute(api, unban_call(guild, user))
 }
 
-/// The `Call` for [unban], for building the request without sending it.
 pub fn unban_call(guild: id.GuildId, user: id.UserId) -> Call(Nil) {
   rest.delete(ban_at(guild, user), rest.NoContent(Nil))
 }
 
-/// `GET /guilds/{guild.id}/members`, as List Guild Members. Without the
-/// privileged GUILD_MEMBERS intent Discord answers 403, not a short list.
-/// Discord caps `limit` at 1000 and defaults it to 1.
 pub fn members(
   api: api.Api,
   guild: id.GuildId,
@@ -785,7 +722,6 @@ pub fn members(
   api.execute(api, members_call(guild, after:, limit:))
 }
 
-/// The `Call` for [members], for building the request without sending it.
 pub fn members_call(
   guild: id.GuildId,
   after after: Option(id.UserId),
@@ -800,7 +736,6 @@ pub fn members_call(
   )
 }
 
-/// `GET /guilds/{guild.id}/members/{user.id}`, as Get Guild Member.
 pub fn member(
   api: api.Api,
   guild: id.GuildId,
@@ -809,7 +744,6 @@ pub fn member(
   api.execute(api, member_call(guild, user))
 }
 
-/// The `Call` for [member], for building the request without sending it.
 pub fn member_call(
   guild: id.GuildId,
   user: id.UserId,
@@ -817,8 +751,6 @@ pub fn member_call(
   rest.get(member_at(guild, user), rest.Decoded(member.decoder()))
 }
 
-/// `GET /guilds/{guild.id}/members/search`, as Search Guild Members. A prefix
-/// match on username or nickname. Discord caps `limit` at 1000, defaults to 1.
 pub fn search_members(
   api: api.Api,
   guild: id.GuildId,
@@ -828,8 +760,6 @@ pub fn search_members(
   api.execute(api, search_members_call(guild, query: search, limit:))
 }
 
-/// The `Call` for [search_members], for building the request without sending
-/// it.
 pub fn search_members_call(
   guild: id.GuildId,
   query search: String,
@@ -847,7 +777,6 @@ pub fn search_members_call(
   )
 }
 
-/// `PATCH /guilds/{guild.id}/members/{user.id}`, as Modify Guild Member.
 pub fn edit_member(
   api: api.Api,
   guild: id.GuildId,
@@ -857,7 +786,6 @@ pub fn edit_member(
   api.execute(api, edit_member_call(guild, user, edit))
 }
 
-/// The `Call` for [edit_member], for building the request without sending it.
 pub fn edit_member_call(
   guild: id.GuildId,
   user: id.UserId,
@@ -870,7 +798,6 @@ pub fn edit_member_call(
   )
 }
 
-/// `PATCH /guilds/{guild.id}/members/@me`, as Modify Current Member.
 pub fn edit_me(
   api: api.Api,
   guild: id.GuildId,
@@ -879,7 +806,6 @@ pub fn edit_me(
   api.execute(api, edit_me_call(guild, edit))
 }
 
-/// The `Call` for [edit_me], for building the request without sending it.
 pub fn edit_me_call(
   guild: id.GuildId,
   edit: member.EditCurrentMember,
@@ -891,7 +817,6 @@ pub fn edit_me_call(
   )
 }
 
-/// `DELETE /guilds/{guild.id}/members/{user.id}`, as Remove Guild Member.
 pub fn kick(
   api: api.Api,
   guild: id.GuildId,
@@ -900,13 +825,10 @@ pub fn kick(
   api.execute(api, kick_call(guild, user))
 }
 
-/// The `Call` for [kick], for building the request without sending it.
 pub fn kick_call(guild: id.GuildId, user: id.UserId) -> Call(Nil) {
   rest.delete(member_at(guild, user), rest.NoContent(Nil))
 }
 
-/// `PUT /guilds/{guild.id}/members/{user.id}/roles/{role.id}`, as Add Guild
-/// Member Role.
 pub fn add_role(
   api: api.Api,
   guild: id.GuildId,
@@ -916,7 +838,6 @@ pub fn add_role(
   api.execute(api, add_role_call(guild, user, role))
 }
 
-/// The `Call` for [add_role], for building the request without sending it.
 pub fn add_role_call(
   guild: id.GuildId,
   user: id.UserId,
@@ -925,8 +846,6 @@ pub fn add_role_call(
   rest.put(member_role_at(guild, user, role), body.NoBody, rest.NoContent(Nil))
 }
 
-/// `DELETE /guilds/{guild.id}/members/{user.id}/roles/{role.id}`, as Remove
-/// Guild Member Role.
 pub fn remove_role(
   api: api.Api,
   guild: id.GuildId,
@@ -936,7 +855,6 @@ pub fn remove_role(
   api.execute(api, remove_role_call(guild, user, role))
 }
 
-/// The `Call` for [remove_role], for building the request without sending it.
 pub fn remove_role_call(
   guild: id.GuildId,
   user: id.UserId,
@@ -945,7 +863,6 @@ pub fn remove_role_call(
   rest.delete(member_role_at(guild, user, role), rest.NoContent(Nil))
 }
 
-/// `GET /guilds/{guild.id}/roles`, as Get Guild Roles.
 pub fn roles(
   api: api.Api,
   guild: id.GuildId,
@@ -953,12 +870,10 @@ pub fn roles(
   api.execute(api, roles_call(guild))
 }
 
-/// The `Call` for [roles], for building the request without sending it.
 pub fn roles_call(guild: id.GuildId) -> Call(List(role.Role)) {
   rest.get(roles_at(guild), rest.Decoded(decode.list(role.decoder())))
 }
 
-/// `GET /guilds/{guild.id}/roles/{role.id}`, as Get Guild Role.
 pub fn role(
   api: api.Api,
   guild: id.GuildId,
@@ -967,12 +882,10 @@ pub fn role(
   api.execute(api, role_call(guild, role_id))
 }
 
-/// The `Call` for [role], for building the request without sending it.
 pub fn role_call(guild: id.GuildId, role_id: id.RoleId) -> Call(role.Role) {
   rest.get(role_at(guild, role_id), rest.Decoded(role.decoder()))
 }
 
-/// `POST /guilds/{guild.id}/roles`, as Create Guild Role.
 pub fn create_role(
   api: api.Api,
   guild: id.GuildId,
@@ -981,7 +894,6 @@ pub fn create_role(
   api.execute(api, create_role_call(guild, create))
 }
 
-/// The `Call` for [create_role], for building the request without sending it.
 pub fn create_role_call(
   guild: id.GuildId,
   create: role.CreateRole,
@@ -993,7 +905,6 @@ pub fn create_role_call(
   )
 }
 
-/// `PATCH /guilds/{guild.id}/roles/{role.id}`, as Modify Guild Role.
 pub fn edit_role(
   api: api.Api,
   guild: id.GuildId,
@@ -1003,7 +914,6 @@ pub fn edit_role(
   api.execute(api, edit_role_call(guild, role_id, edit))
 }
 
-/// The `Call` for [edit_role], for building the request without sending it.
 pub fn edit_role_call(
   guild: id.GuildId,
   role_id: id.RoleId,
@@ -1016,7 +926,6 @@ pub fn edit_role_call(
   )
 }
 
-/// `DELETE /guilds/{guild.id}/roles/{role.id}`, as Delete Guild Role.
 pub fn delete_role(
   api: api.Api,
   guild: id.GuildId,
@@ -1025,15 +934,10 @@ pub fn delete_role(
   api.execute(api, delete_role_call(guild, role_id))
 }
 
-/// The `Call` for [delete_role], for building the request without sending it.
 pub fn delete_role_call(guild: id.GuildId, role_id: id.RoleId) -> Call(Nil) {
   rest.delete(role_at(guild, role_id), rest.NoContent(Nil))
 }
 
-/// `GET /users/@me/guilds`, as Get Current User Guilds. A `UserGuild` and not
-/// a `Guild`: nine keys, and `owner` and `permissions` come from nowhere else.
-/// Discord caps `limit` at 200 and defaults it to 200. A `/users` route, so no
-/// guild major parameter. Pages by guild id.
 pub fn mine(
   api: api.Api,
   cursor cursor: Option(query.Page(id.Guild)),
@@ -1043,7 +947,6 @@ pub fn mine(
   api.execute(api, mine_call(cursor:, limit:, with_counts:))
 }
 
-/// The `Call` for [mine], for building the request without sending it.
 pub fn mine_call(
   cursor cursor: Option(query.Page(id.Guild)),
   limit limit: Option(Int),
@@ -1062,9 +965,6 @@ pub fn mine_call(
   )
 }
 
-/// `GET /users/@me/guilds/{guild.id}/member`, as Get Current User Guild
-/// Member. A `/users` route, so the guild is a plain segment and every guild
-/// shares one bucket.
 pub fn my_member(
   api: api.Api,
   guild: id.GuildId,
@@ -1072,7 +972,6 @@ pub fn my_member(
   api.execute(api, my_member_call(guild))
 }
 
-/// The `Call` for [my_member], for building the request without sending it.
 pub fn my_member_call(guild: id.GuildId) -> Call(member.GuildMember) {
   rest.get(
     list.append(user_guild_at(guild), [seg.lit("member")]),
@@ -1080,13 +979,10 @@ pub fn my_member_call(guild: id.GuildId) -> Call(member.GuildMember) {
   )
 }
 
-/// `DELETE /users/@me/guilds/{guild.id}`, as Leave Guild. Answers 204 whether
-/// or not the bot was in it.
 pub fn leave(api: api.Api, guild: id.GuildId) -> Result(Nil, api.CallFailure) {
   api.execute(api, leave_call(guild))
 }
 
-/// The `Call` for [leave], for building the request without sending it.
 pub fn leave_call(guild: id.GuildId) -> Call(Nil) {
   rest.delete(user_guild_at(guild), rest.NoContent(Nil))
 }

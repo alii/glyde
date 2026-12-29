@@ -34,7 +34,6 @@ pub fn decodes_an_image_test() {
   assert flags.to_int(file.flags) == 0
 }
 
-/// Discord documents `duration_secs` as a float and then writes `6`, not `6.0`.
 pub fn duration_accepts_an_integer_and_a_float_test() {
   let cases = [
     #("{\"id\":\"1\",\"duration_secs\":3}", 3.0),
@@ -58,8 +57,6 @@ pub fn decodes_a_voice_message_test() {
   assert file.waveform == Some("FzYACgAAAAAAACQAAAAAAAA=")
 }
 
-/// The docs write `height?` and `?integer`, so absent and null both turn up.
-/// One side alone is a shape Discord never sends, and it is no dimensions.
 pub fn height_and_width_tolerate_absent_and_null_test() {
   let cases = [
     "{\"id\":\"1\"}",
@@ -73,8 +70,6 @@ pub fn height_and_width_tolerate_absent_and_null_test() {
   })
 }
 
-/// The version says how the hash is encoded, so it is nothing on its own, and
-/// a hash without one is the version Discord documents.
 pub fn a_placeholder_needs_its_hash_test() {
   let assert Ok(neither) = parse("{\"id\":\"1\"}")
   assert neither.placeholder == None
@@ -103,7 +98,6 @@ pub fn requires_an_id_test() {
   let assert Error(_) = parse("{\"filename\":\"cat.png\"}")
 }
 
-/// A partial attachment on an edited message carries only the id.
 pub fn decodes_an_id_and_nothing_else_test() {
   let assert Ok(file) = parse("{\"id\":\"1\"}")
   assert file.filename == ""
@@ -147,7 +141,6 @@ pub fn attachment_flag_bits_test() {
   })
 }
 
-/// Bit 4 is a hole in Discord's table, so 16 names nothing.
 pub fn bit_16_belongs_to_no_named_flag_test() {
   let assert Ok(file) = parse("{\"id\":\"1\",\"flags\":16}")
   let named = [
@@ -169,14 +162,12 @@ pub fn decodes_the_spoiler_flag_test() {
   assert attachment.has_flag(file.flags, attachment.IsClip) == False
 }
 
-/// A flag Discord adds later has to survive a decode and re-encode.
 pub fn unknown_flag_bits_survive_test() {
   let assert Ok(file) = parse("{\"id\":\"1\",\"flags\":1048584}")
   assert flags.to_int(file.flags) == 1_048_584
   assert attachment.has_flag(file.flags, attachment.IsSpoiler) == True
 }
 
-/// Discord sends a null size on some partial attachments.
 pub fn a_null_number_falls_back_to_the_default_test() {
   let assert Ok(file) = parse("{\"id\":\"1\",\"size\":null,\"flags\":null}")
   assert file.size == 0
@@ -187,7 +178,6 @@ fn png(name: String) -> attachment.File {
   attachment.file(filename: name, content_type: "image/png", data: <<1, 2, 3>>)
 }
 
-/// `SetAttachments` always writes the key, so the array is always there.
 fn encode(
   kept: List(attachment.KeptAttachment),
   files: List(attachment.File),
@@ -210,7 +200,6 @@ pub fn description_rides_along_test() {
     == "[{\"id\":0,\"filename\":\"chart.png\",\"description\":\"a chart\"}]"
 }
 
-/// `None` means leave the value alone, not clear it, so only the id goes out.
 pub fn a_kept_attachment_is_just_its_id_test() {
   assert encode([attachment.keep(id.from_string("77"))], [])
     == "[{\"id\":\"77\"}]"
@@ -228,7 +217,6 @@ pub fn a_kept_attachment_can_be_relabelled_test() {
     == "[{\"id\":\"77\",\"description\":\"new alt\",\"title\":\"Q3\"}]"
 }
 
-/// `id` indexes the multipart parts, not this array, so files still start at 0.
 pub fn kept_attachments_do_not_shift_the_file_numbering_test() {
   assert encode([attachment.keep(id.from_string("77"))], [
       png("a.png"),
@@ -241,8 +229,6 @@ pub fn an_empty_edit_removes_everything_test() {
   assert encode([], []) == "[]"
 }
 
-/// Discord has no spoiler flag: the filename prefix is the whole mechanism,
-/// so both sides have to carry it.
 pub fn a_spoiler_is_a_filename_prefix_on_both_sides_test() {
   let hidden = attachment.spoilered(png("plot.png"))
 
@@ -258,9 +244,6 @@ pub fn spoilering_twice_does_not_prefix_twice_test() {
   assert attachment.wire_filename(hidden) == "SPOILER_plot.png"
 }
 
-/// A prefixed name is asking for a spoiler, so it moves onto the boolean and
-/// `filename` holds the bare name. Otherwise the record reads as unspoilered
-/// and goes out blurred anyway.
 pub fn a_prefixed_name_sets_the_boolean_test() {
   let hidden = png("SPOILER_plot.png")
 
@@ -271,8 +254,6 @@ pub fn a_prefixed_name_sets_the_boolean_test() {
     == "SPOILER_plot.png"
 }
 
-/// `spoiler` is the switch. A record built by hand with a prefixed name and
-/// the boolean off says "no spoiler", so no spoiler is what goes out.
 pub fn the_boolean_wins_over_the_name_test() {
   let shown = attachment.File(..png("plot.png"), filename: "SPOILER_plot.png")
 
@@ -315,8 +296,6 @@ fn voice(secs: Float) -> attachment.File {
   )
 }
 
-/// Discord takes `duration_secs` and `waveform` together or not at all, so
-/// they are one field and half a voice message does not typecheck.
 pub fn a_voice_message_carries_both_halves_test() {
   assert voice(3.0).voice
     == Some(attachment.Voice(duration_secs: 3.0, waveform: "AAAA"))

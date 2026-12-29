@@ -1,15 +1,3 @@
-//// Interactions: what arrives when someone runs a command, presses a button
-//// or types into an autocomplete box.
-////
-//// `data` is decoded on the envelope's `type`, never on the shape of `data`:
-//// command (2) and autocomplete (4) send identical objects, so shape sniffing
-//// answers an autocomplete keystroke with a message per letter.
-////
-//// A `type` this build has no name for fails the decode, so it reaches
-//// `on_status` as `Undecodable` rather than the handler as an `Option` to
-//// unwrap. A PING carries five keys, which is why most other "required"
-//// fields are optional here.
-
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
@@ -28,6 +16,7 @@ import glyde/id
 import glyde/member
 import glyde/mentions.{type AllowedMentions}
 import glyde/message
+import glyde/modal.{type Modal}
 import glyde/permissions
 import glyde/rest.{type Call}
 import glyde/rest/body.{type Body}
@@ -38,21 +27,14 @@ import glyde/user
 import glyde/webhook
 import glyde/wire
 
-/// The credential half of an interaction: this plus the id answers as the bot
-/// for fifteen minutes with no `Authorization` header. Opaque and with no
-/// `to_string`, so `echo interaction` cannot spill it. A closure, not a field,
-/// because `string.inspect` ignores opaqueness.
 pub opaque type InteractionToken {
   InteractionToken(reveal: fn() -> String)
 }
 
-/// For a token that did not come through this decoder: an HTTP-interactions
-/// endpoint reading it out of its own request, or one kept across a restart.
 pub fn interaction_token(raw: String) -> InteractionToken {
   InteractionToken(fn() { raw })
 }
 
-/// The token as a path segment wants it.
 fn reveal_token(token: InteractionToken) -> String {
   token.reveal()
 }
@@ -61,98 +43,59 @@ pub type Interaction {
   Interaction(
     id: id.InteractionId,
     application_id: id.ApplicationId,
-    /// Selects which `data` variant you get. Match on `data`, not on this.
     type_: InteractionType,
-    /// `NoData` for a PING, not an `Option`, so a handler writes one `case`.
     data: InteractionData,
     guild: Option(InteractionGuild),
-    /// Absent, not null, in DMs.
     guild_id: Option(id.GuildId),
-    /// A PARTIAL channel: assume only `id` and `type_` are populated.
     channel: Option(channel.Channel),
-    /// Absent on a PING.
     channel_id: Option(id.ChannelId),
-    /// Present only in a guild, where `member.user` is the invoking user.
     member: Option(member.GuildMember),
-    /// Present only in a DM. Use `invoking_user` to get either.
     user: Option(user.User),
-    /// Valid 15 minutes, first response due in 3 seconds. Hand it to
-    /// `responding_to` rather than reading it out.
     token: InteractionToken,
-    /// Always 1.
     version: Int,
-    /// The message a component was attached to.
     message: Option(message.Message),
-    /// What the APP may do here, not what the user may do. Absent on a PING.
     app_permissions: Option(permissions.Effective),
     locale: Option(String),
     guild_locale: Option(String),
-    /// Who installed the app, one entry per install type it ran under. Empty
-    /// on a PING. `authorizing_guild_id` and `authorizing_user_id` read it as
-    /// typed ids.
     authorizing_integration_owners: Dict(IntegrationOwnerKey, AuthorizingOwner),
     context: Option(application_command.InteractionContextType),
-    /// Bytes. Absent on a PING.
     attachment_size_limit: Option(Int),
   )
 }
 
-/// Not a `Guild`: the guild decoder fails on these three fields.
 pub type InteractionGuild {
   InteractionGuild(id: id.GuildId, locale: String, features: List(String))
 }
 
-/// A key of `authorizing_integration_owners`, which arrives as a JSON object
-/// key: the string "0" or "1". Its own type rather than
-/// `ApplicationIntegrationType` so an unparseable key never reaches
-/// `integration_types` on a command create, where it would send garbage.
 pub type IntegrationOwnerKey {
   KnownIntegration(application_command.ApplicationIntegrationType)
-  /// A key that was not a number at all. Keeps the raw text so two of them
-  /// stay two entries; one shared sentinel would drop every one but the last.
   UnparsedIntegrationKey(String)
 }
 
-/// One entry of `authorizing_integration_owners`. A guild install invoked in
-/// the app's own DM has no guild to name, and Discord says so with a sentinel
-/// rather than by leaving the entry out.
 pub type AuthorizingOwner {
-  /// A snowflake: a guild id under `GuildInstall`, a user id under
-  /// `UserInstall`.
   OwnedBy(String)
   NoOwner
 }
 
-/// A value this build has no name for fails the decode.
 pub type InteractionType {
-  /// HTTP interactions only. Never arrives over the gateway.
   PingInteraction
   ApplicationCommandInteraction
   MessageComponentInteraction
   AutocompleteInteraction
-  /// Its data is not modelled, so `data` decodes as `NoData`.
   ModalSubmitInteraction
 }
 
 pub type InteractionData {
-  /// Type 2. A slash command or a context-menu command.
   CommandData(
     id: id.CommandId,
-    /// The top-level command name only. Subcommand names live in `options`.
     name: String,
     type_: application_command.ApplicationCommandType,
-    /// Absent `resolved` decodes to an empty one, so no `Option` to unwrap.
     resolved: ResolvedData,
     options: List(InteractionOption),
-    /// Where the command is REGISTERED, not where it was invoked.
     guild_id: Option(id.GuildId),
-    /// A user id for USER commands, a message id for MESSAGE ones. Read it
-    /// through `target_user_id` and `target_message_id`.
     target_id: Option(String),
   )
 
-  /// Type 4. Byte-identical to `CommandData` on the wire and a different thing
-  /// to answer. `options` is partial, and the one being typed has `focused`.
   AutocompleteData(
     id: id.CommandId,
     name: String,
@@ -161,108 +104,87 @@ pub type InteractionData {
     guild_id: Option(id.GuildId),
   )
 
-  /// Type 3. A button press or a select submission.
   ComponentData(
     custom_id: String,
-    /// What was submitted, tagged by the component that sent it. A button
-    /// press carries nothing, so there is no empty `values` to read. `None`
-    /// for a component type this build does not model.
     submission: Option(ComponentSubmission),
     resolved: ResolvedData,
   )
 
-  /// Type 1 (PING) and type 5 (MODAL_SUBMIT). The envelope's id and token are
-  /// still there for a caller to answer "unsupported".
+  ModalData(
+    custom_id: String,
+    answers: Dict(String, ModalAnswer),
+    resolved: ResolvedData,
+  )
+
   NoData
 }
 
-/// What the component sent back, one variant per `component_type`. Discord
-/// writes every submission as the same `values` array of strings, so this is
-/// what says whether reading it means anything and what the strings are.
-pub type ComponentSubmission {
-  /// Type 2. A button submits nothing but its `custom_id`.
-  ButtonPress
-  /// Type 3. The `value` of each chosen option, not its label.
-  StringSelect(values: List(String))
-  /// Type 5.
-  UserSelect(users: List(id.UserId))
-  /// Type 6.
-  RoleSelect(roles: List(id.RoleId))
-  /// Type 7. Users and roles come back in one list. An id in neither
-  /// `resolved` map is dropped, since nothing says which it is.
-  MentionableSelect(mentions: List(Mentionable))
-  /// Type 8.
-  ChannelSelect(channels: List(id.ChannelId))
+pub type ModalAnswer {
+  TextAnswer(String)
+  SelectAnswer(ComponentSubmission)
+  FilesAnswer(List(id.AttachmentId))
+  RadioAnswer(Option(String))
+  CheckboxesAnswer(List(String))
+  CheckboxAnswer(Bool)
+  ColorAnswer(Option(Int))
 }
 
-/// One pick from a mentionable select, which is the only component that can
-/// return a user and a role in the same list. An id in neither `resolved` map
-/// is dropped from the list.
+pub type ComponentSubmission {
+  ButtonPress
+  StringSelect(values: List(String))
+  UserSelect(users: List(id.UserId))
+  RoleSelect(roles: List(id.RoleId))
+  MentionableSelect(mentions: List(Mentionable))
+  ChannelSelect(channels: List(id.ChannelId))
+  MenuItemPress
+}
+
 pub type Mentionable {
   MentionedUser(id: id.UserId)
   MentionedRole(id: id.RoleId)
 }
 
-/// One parameter of an invoked command. Nests at most three deep: group,
-/// subcommand, then the value-bearing options.
 pub type InteractionOption {
   InteractionOption(
     name: String,
-    /// `None` for a value this build has no name for.
     type_: Option(application_command.ApplicationCommandOptionType),
-    /// `NoValue` for subcommands and groups, which carry `options` instead,
-    /// and for an autocomplete option not yet typed.
     value: OptionValue,
-    /// Empty unless this is a subcommand or a subcommand group.
     options: List(InteractionOption),
-    /// True on the option the user is typing. Autocomplete only.
     focused: Bool,
   )
 }
 
-/// The snowflake option types arrive as a `StringValue` holding the id. Look
-/// it up in `resolved`, or use the typed accessors below.
 pub type OptionValue {
   StringValue(String)
   IntValue(Int)
   FloatValue(Float)
   BoolValue(Bool)
-  /// The `value` key was absent, or was present and not a string, number or
-  /// bool.
   NoValue
 }
 
-/// Everything the user picked, already fetched. Absent maps decode to empty.
 pub type ResolvedData {
   ResolvedData(
     users: Dict(id.UserId, user.User),
-    /// Partial: no `user`, `deaf` or `mute`. The id is already the map key.
     members: Dict(id.UserId, member.GuildMember),
     roles: Dict(id.RoleId, role.Role),
     channels: Dict(id.ChannelId, ResolvedChannel),
-    /// Only ever populated for MESSAGE context-menu commands.
     messages: Dict(id.MessageId, message.Message),
-    /// Never populated for message components.
     attachments: Dict(id.AttachmentId, attachment.Attachment),
   )
 }
 
-/// Narrower than `Channel` except for `permissions`, the invoking user's
-/// computed permissions, which a `Channel` decode would drop.
 pub type ResolvedChannel {
   ResolvedChannel(
     id: id.ChannelId,
     type_: channel.ChannelType,
     name: Option(String),
     permissions: Option(permissions.Effective),
+    app_permissions: Option(permissions.Effective),
     parent_id: Option(id.ChannelId),
-    /// Present when the resolved channel is a thread.
     thread_metadata: Option(channel.ThreadMetadata),
   )
 }
 
-/// The body of `POST …/callback?with_response=true`. Without that parameter
-/// the route answers 204.
 pub type InteractionCallbackResponse {
   InteractionCallbackResponse(
     interaction: InteractionCallback,
@@ -274,8 +196,6 @@ pub type InteractionCallback {
   InteractionCallback(
     id: id.InteractionId,
     type_: InteractionType,
-    /// The message your response created. Absent for a deferred response and
-    /// for autocomplete.
     response_message_id: Option(id.MessageId),
     response_message_loading: Option(Bool),
     response_message_ephemeral: Option(Bool),
@@ -285,13 +205,10 @@ pub type InteractionCallback {
 pub type InteractionCallbackResource {
   InteractionCallbackResource(
     type_: InteractionCallbackType,
-    /// Only for CHANNEL_MESSAGE_WITH_SOURCE and UPDATE_MESSAGE.
     message: Option(message.Message),
   )
 }
 
-/// The numbering skips 11, so never index this by position. A value this
-/// build has no name for fails the decode.
 pub type InteractionCallbackType {
   PongCallback
   ChannelMessageWithSourceCallback
@@ -300,9 +217,7 @@ pub type InteractionCallbackType {
   UpdateMessageCallback
   AutocompleteResultCallback
   ModalCallback
-  /// Deprecated by Discord.
   PremiumRequiredCallback
-  /// Activities.
   LaunchActivityCallback
 }
 
@@ -372,7 +287,6 @@ pub fn callback_type_to_json(value: InteractionCallbackType) -> Json {
   json.int(callback_type_to_int(value))
 }
 
-/// In a guild the user is at `member.user`, in a DM at `user`.
 pub fn invoking_user(interaction: Interaction) -> Option(user.User) {
   case interaction.member {
     Some(who) -> who.user
@@ -402,9 +316,23 @@ pub fn target_message_id(data: InteractionData) -> Option(id.MessageId) {
   }
 }
 
-/// Discord's stand-in for "no guild" under a guild install in the app's own
-/// DM. Decoded to `NoOwner` on the way in: `id.from_string` does not validate,
-/// so a caller that missed it would mint a guild zero.
+pub fn modal_answer(
+  data: InteractionData,
+  custom_id: String,
+) -> Option(ModalAnswer) {
+  case data {
+    ModalData(answers:, ..) -> option.from_result(dict.get(answers, custom_id))
+    _ -> None
+  }
+}
+
+pub fn modal_text(data: InteractionData, custom_id: String) -> Option(String) {
+  case modal_answer(data, custom_id) {
+    Some(TextAnswer(text)) -> Some(text)
+    _ -> None
+  }
+}
+
 const no_authorizing_owner: String = "0"
 
 fn authorizing_owner_decoder() -> Decoder(AuthorizingOwner) {
@@ -415,9 +343,6 @@ fn authorizing_owner_decoder() -> Decoder(AuthorizingOwner) {
   }
 }
 
-/// A key that is not a number, or is a number this build has no name for,
-/// keeps its text rather than failing the interaction: this decode is all or
-/// nothing.
 fn integration_owner_key_decoder() -> Decoder(IntegrationOwnerKey) {
   use key <- decode.map(decode.string)
   case
@@ -446,14 +371,10 @@ fn authorizing_owner(
   }
 }
 
-/// The guild that installed the app, when the interaction ran under a guild
-/// install. `None` in a bot DM, where Discord sends the sentinel instead.
 pub fn authorizing_guild_id(interaction: Interaction) -> Option(id.GuildId) {
   authorizing_owner(interaction, application_command.GuildInstall)
 }
 
-/// The user who installed the app, when the interaction ran under a user
-/// install.
 pub fn authorizing_user_id(interaction: Interaction) -> Option(id.UserId) {
   authorizing_owner(interaction, application_command.UserInstall)
 }
@@ -486,6 +407,10 @@ pub fn resolved_channel_decoder() -> Decoder(ResolvedChannel) {
   )
   use name <- wire.opt_field("name", decode.string)
   use perms <- wire.opt_field("permissions", permissions.effective_decoder())
+  use app_permissions <- wire.opt_field(
+    "app_permissions",
+    permissions.effective_decoder(),
+  )
   use parent_id <- wire.opt_field("parent_id", id.decoder())
   use thread_metadata <- wire.opt_field(
     "thread_metadata",
@@ -496,6 +421,7 @@ pub fn resolved_channel_decoder() -> Decoder(ResolvedChannel) {
     type_:,
     name:,
     permissions: perms,
+    app_permissions:,
     parent_id:,
     thread_metadata:,
   ))
@@ -526,8 +452,6 @@ pub fn resolved_decoder() -> Decoder(ResolvedData) {
   ))
 }
 
-/// The declared type picks the variant, not the JSON shape. Discord validates
-/// numeric input client-side only, so every ladder ends in `NoValue`.
 fn option_value_decoder(
   option_type: Option(application_command.ApplicationCommandOptionType),
 ) -> Decoder(OptionValue) {
@@ -545,13 +469,11 @@ fn option_value_decoder(
         decode.string |> decode.map(StringValue),
         decode.success(NoValue),
       ])
-    // A whole NUMBER still lands as a Float, which is what was declared.
     Some(application_command.NumberOption) ->
       decode.one_of(wire.number() |> decode.map(FloatValue), [
         decode.string |> decode.map(StringValue),
         decode.success(NoValue),
       ])
-    // STRING, the snowflake types, and anything this build does not know.
     _ ->
       decode.one_of(decode.string |> decode.map(StringValue), [
         decode.bool |> decode.map(BoolValue),
@@ -577,8 +499,6 @@ pub fn option_decoder() -> Decoder(InteractionOption) {
   decode.success(InteractionOption(name:, type_:, value:, options:, focused:))
 }
 
-/// The envelope's `type` picks the decoder. A type whose data this build does
-/// not model gives `NoData`, so the envelope's id and token are still there.
 pub fn data_decoder(
   interaction_type: InteractionType,
 ) -> Decoder(InteractionData) {
@@ -586,7 +506,8 @@ pub fn data_decoder(
     ApplicationCommandInteraction -> command_data_decoder()
     MessageComponentInteraction -> component_data_decoder()
     AutocompleteInteraction -> autocomplete_data_decoder()
-    PingInteraction | ModalSubmitInteraction -> decode.success(NoData)
+    ModalSubmitInteraction -> modal_data_decoder()
+    PingInteraction -> decode.success(NoData)
   }
 }
 
@@ -652,9 +573,88 @@ fn component_data_decoder() -> Decoder(InteractionData) {
   ))
 }
 
-/// The declared `component_type` picks the variant. The wire shape cannot: an
-/// empty select and a button press send the same keys. The numbering is
-/// `glyde/component`'s, so there is one table of it.
+fn modal_data_decoder() -> Decoder(InteractionData) {
+  use custom_id <- wire.string_field("custom_id", "")
+  use resolved <- wire.defaulted_field(
+    "resolved",
+    resolved_decoder(),
+    empty_resolved(),
+  )
+  use answers <- wire.list_field("components", modal_entry_decoder(resolved))
+  decode.success(ModalData(
+    custom_id:,
+    answers: dict.from_list(list.flatten(answers)),
+    resolved:,
+  ))
+}
+
+fn modal_entry_decoder(
+  resolved: ResolvedData,
+) -> Decoder(List(#(String, ModalAnswer))) {
+  use type_ <- decode.field("type", wire.integer())
+  case component.component_type_from_int(type_) {
+    Some(component.LabelType) -> {
+      use answer <- decode.field("component", modal_answer_decoder(resolved))
+      decode.success(option.values([answer]))
+    }
+    Some(component.ActionRowType) -> {
+      use answers <- wire.known_list_field(
+        "components",
+        modal_answer_decoder(resolved),
+      )
+      decode.success(answers)
+    }
+    _ -> decode.success([])
+  }
+}
+
+fn modal_answer_decoder(
+  resolved: ResolvedData,
+) -> Decoder(Option(#(String, ModalAnswer))) {
+  use type_ <- decode.field("type", wire.integer())
+  use custom_id <- wire.string_field("custom_id", "")
+  let type_ = component.component_type_from_int(type_)
+  use answer <- decode.map(case type_ {
+    Some(component.TextInputType) -> {
+      use value <- wire.string_field("value", "")
+      decode.success(Some(TextAnswer(value)))
+    }
+    Some(component.FileUploadType) -> {
+      use files <- wire.list_field("values", id.decoder())
+      decode.success(Some(FilesAnswer(files)))
+    }
+    Some(component.RadioGroupType) -> {
+      use value <- wire.opt_field("value", decode.string)
+      decode.success(Some(RadioAnswer(value)))
+    }
+    Some(component.CheckboxGroupType) -> {
+      use values <- wire.list_field("values", decode.string)
+      decode.success(Some(CheckboxesAnswer(values)))
+    }
+    Some(component.CheckboxType) -> {
+      use value <- wire.flag_field("value", False)
+      decode.success(Some(CheckboxAnswer(value)))
+    }
+    Some(component.ColorPickerType) -> {
+      use value <- wire.opt_field("value", wire.integer())
+      decode.success(Some(ColorAnswer(value)))
+    }
+    Some(component.StringSelectType)
+    | Some(component.UserSelectType)
+    | Some(component.RoleSelectType)
+    | Some(component.MentionableSelectType)
+    | Some(component.ChannelSelectType) -> {
+      use values <- wire.list_field("values", decode.string)
+      decode.success(option.map(
+        submission(type_, values, resolved),
+        SelectAnswer,
+      ))
+    }
+    _ -> decode.success(None)
+  })
+  option.map(answer, fn(answer) { #(custom_id, answer) })
+}
+
 fn submission(
   component_type: Option(component.ComponentType),
   values: List(String),
@@ -677,15 +677,11 @@ fn submission(
       )
     Some(component.ChannelSelectType) ->
       Some(ChannelSelect(channels: list.map(values, id.from_string)))
-    // An action row and a text input never submit an interaction, so they go
-    // the same way as a type this build has no name for.
-    Some(component.ActionRowType) | Some(component.TextInputType) | None -> None
+    Some(component.MenuActionItemType) -> Some(MenuItemPress)
+    _ -> None
   }
 }
 
-/// Only `resolved` tells a picked user from a picked role, and Discord fills
-/// it for every entity select. An id in neither map is dropped rather than
-/// defaulting to a user: `user_option` refuses the same guess.
 fn mentionable(raw: String, resolved: ResolvedData) -> Option(Mentionable) {
   case
     dict.has_key(resolved.roles, id.from_string(raw)),
@@ -790,11 +786,6 @@ pub fn callback_response_decoder() -> Decoder(InteractionCallbackResponse) {
   decode.success(InteractionCallbackResponse(interaction:, resource:))
 }
 
-/// A named parameter of the command the user actually invoked. Descends
-/// through subcommands first, so `/config set key:red` finds `key` from the
-/// top-level options, the same depth `focused_option` reads at. A group or a
-/// subcommand is not a parameter and is not found here: `subcommand_path`
-/// returns those names.
 pub fn find_option(
   options: List(InteractionOption),
   name: String,
@@ -851,10 +842,6 @@ pub fn bool_option(
   }
 }
 
-/// Every snowflake option arrives as a string id, so the four accessors below
-/// differ only in the one type they accept and the tag they return. An option
-/// the command did not declare as `accepting` is `None`: free text is not a
-/// snowflake however much a phantom type is willing to call it one.
 fn id_option(
   options: List(InteractionOption),
   name: String,
@@ -870,9 +857,6 @@ fn id_option(
   }
 }
 
-/// MENTIONABLE is not accepted here: only `resolved` says whether its id is a
-/// user or a role, so reading one as a user is a coin flip. Read one with
-/// `mentionable_option`, which takes the `resolved` that settles it.
 pub fn user_option(
   options: List(InteractionOption),
   name: String,
@@ -887,7 +871,6 @@ pub fn channel_option(
   id_option(options, name, accepting: application_command.ChannelOption)
 }
 
-/// MENTIONABLE is not accepted, for the reason `user_option` gives.
 pub fn role_option(
   options: List(InteractionOption),
   name: String,
@@ -902,9 +885,6 @@ pub fn attachment_option(
   id_option(options, name, accepting: application_command.AttachmentOption)
 }
 
-/// The one snowflake accessor that reads a MENTIONABLE, because the `resolved`
-/// that says user or role is handed to it. Take it off the same `CommandData`
-/// the options came from.
 pub fn mentionable_option(
   options: List(InteractionOption),
   name: String,
@@ -920,8 +900,6 @@ pub fn mentionable_option(
   }
 }
 
-/// The option being typed, during autocomplete. Descends into subcommands:
-/// `/config set key:<typing>` is two levels down.
 pub fn focused_option(
   options: List(InteractionOption),
 ) -> Option(InteractionOption) {
@@ -937,7 +915,6 @@ pub fn focused_option(
   }
 }
 
-/// Flatten `/group sub key:value` to `#(["group", "sub"], [the key option])`.
 pub fn subcommand_path(
   options: List(InteractionOption),
 ) -> #(List(String), List(InteractionOption)) {
@@ -958,58 +935,29 @@ fn is_subcommand_like(option: InteractionOption) -> Bool {
   }
 }
 
-/// Discord's deadline for the first response to an interaction.
 pub const initial_response_ms: Int = 3000
 
-/// Milliseconds left for the first response, counted from the interaction's
-/// snowflake and not from receipt. 0 once closed, and 0 for a non-snowflake.
 pub fn remaining_response_budget_ms(
   interaction: Interaction,
   now_ms now_ms: Int,
 ) -> Int {
-  // Not `id.created_at_ms_or(default: discord_epoch_ms)`: the caller supplies
-  // `now_ms`, and one counting from 0 would read the epoch fallback as 45
-  // years of budget. The fallback belongs on the answer, not the timestamp.
   case id.created_at_ms(interaction.id) {
     Ok(created) -> int.max(0, created + initial_response_ms - now_ms)
     Error(Nil) -> 0
   }
 }
 
-// -- Response bodies ---------------------------------------------------------
-//
-// Types 4 and 7 share a JSON shape and not their semantics: 4 creates a
-// message, so an omitted key is unset; 7 edits the message the component sits
-// on, so an omitted key keeps the old value. Hence two types.
-//
-// Deferring fixes ephemerality for the whole interaction: defer publicly,
-// edit with EPHEMERAL, and the reply leaks into the channel.
-
-/// Send-only, so no unknown tail.
 pub type InteractionResponse {
-  /// ACK a PING. A gateway bot never sends this; an HTTP-interactions bot that
-  /// cannot send it can never register its endpoint.
   Pong
 
-  /// Reply with a new message. Create semantics.
   ChannelMessageWithSource(MessageCallbackData)
 
-  /// "Thinking...". Turns the three-second budget into fifteen minutes; finish
-  /// with `PATCH /webhooks/{app}/{token}/messages/@original`. EPHEMERAL is the
-  /// only flag accepted, hence `Bool`.
   DeferredChannelMessageWithSource(ephemeral: Bool)
 
-  /// Components only. ACK with no loading state, and no data at all.
   DeferredUpdateMessage
 
-  /// Components only. Edit semantics: `Present([])` takes the components off
-  /// the message. Field for field and key for key this is a message edit, so
-  /// it carries the same type, built with `update_data`.
   UpdateMessage(message.Edit)
 
-  /// Autocomplete only. An empty list is legal and means no suggestions.
-  /// Max 25. `ChoiceValue` because the option being typed is only known at
-  /// runtime, so this response cannot be tied to one value type.
   AutocompleteResult(
     choices: List(
       application_command.ApplicationCommandOptionChoice(
@@ -1017,10 +965,10 @@ pub type InteractionResponse {
       ),
     ),
   )
+
+  ShowModal(Modal)
 }
 
-/// Callback data for `ChannelMessageWithSource`. Same shape and rules as
-/// `Draft`.
 pub type MessageCallbackData {
   MessageCallbackData(
     content: Option(String),
@@ -1028,12 +976,7 @@ pub type MessageCallbackData {
     embeds: List(Embed),
     components: List(component.Component),
     files: List(attachment.File),
-    /// A decision, never a default: leaving it out lets Discord turn every
-    /// @mention in the content into a real ping.
     allowed_mentions: Option(AllowedMentions),
-    /// Only EPHEMERAL, SUPPRESS_EMBEDS, SUPPRESS_NOTIFICATIONS,
-    /// IS_VOICE_MESSAGE and IS_COMPONENTS_V2 are accepted. Prefer `ephemeral`
-    /// to assembling this by hand.
     flags: message.MessageFlags,
   )
 }
@@ -1054,7 +997,6 @@ pub fn text(content: String) -> MessageCallbackData {
   MessageCallbackData(..message_data(), content: Some(content))
 }
 
-/// Only the invoking user sees it.
 pub fn ephemeral(data: MessageCallbackData) -> MessageCallbackData {
   MessageCallbackData(
     ..data,
@@ -1062,15 +1004,10 @@ pub fn ephemeral(data: MessageCallbackData) -> MessageCallbackData {
   )
 }
 
-/// Same as `message.new_edit`: the mention policy is not optional.
 pub fn update_data(mentions: AllowedMentions) -> message.Edit {
   message.new_edit(mentions)
 }
 
-/// A `Draft` as callback data, so `message.text` and its setters build an
-/// interaction reply as well as a channel post. `sticker_ids`, `reference` and
-/// `nonce` are dropped: an interaction response is not a channel create, and
-/// Discord takes none of them here.
 pub fn from_draft(draft: message.Draft) -> MessageCallbackData {
   MessageCallbackData(
     content: draft.content,
@@ -1087,13 +1024,6 @@ pub fn response_to_json(response: InteractionResponse) -> Json {
   json.object(response_fields(response))
 }
 
-/// A ready-to-send body for the callback route, files already paired to their
-/// `attachments` entries. `callback` calls this for you; an HTTP-interactions
-/// bot writing straight to its own HTTP response uses it directly.
-///
-/// The callback nests its `attachments` array under `data`, so the document is
-/// finished here rather than left open: a top-level array as well would name
-/// the same parts twice, and the copy without the kept ones deletes them.
 pub fn response_body(response: InteractionResponse) -> Body {
   case response_files(response) {
     [] -> body.json(response_fields(response))
@@ -1112,8 +1042,6 @@ fn response_fields(response: InteractionResponse) -> List(#(String, Json)) {
   ])
 }
 
-/// The callback type Discord reads off the envelope. Shares its numbering
-/// with `callback_type_from_int`, so encode and decode use one table.
 pub fn callback_type(response: InteractionResponse) -> InteractionCallbackType {
   case response {
     Pong -> PongCallback
@@ -1123,10 +1051,10 @@ pub fn callback_type(response: InteractionResponse) -> InteractionCallbackType {
     DeferredUpdateMessage -> DeferredUpdateMessageCallback
     UpdateMessage(_) -> UpdateMessageCallback
     AutocompleteResult(_) -> AutocompleteResultCallback
+    ShowModal(_) -> ModalCallback
   }
 }
 
-/// The files the multipart body has to carry, in `files[n]` order.
 pub fn response_files(response: InteractionResponse) -> List(attachment.File) {
   case response {
     ChannelMessageWithSource(data) -> data.files
@@ -1134,7 +1062,8 @@ pub fn response_files(response: InteractionResponse) -> List(attachment.File) {
     Pong
     | DeferredChannelMessageWithSource(_)
     | DeferredUpdateMessage
-    | AutocompleteResult(_) -> []
+    | AutocompleteResult(_)
+    | ShowModal(_) -> []
   }
 }
 
@@ -1152,8 +1081,6 @@ fn data(response: InteractionResponse) -> Field(Json) {
 
     ChannelMessageWithSource(data) -> Present(message_data_to_json(data))
 
-    // EPHEMERAL is all this response can carry, so a public defer sends no
-    // `data` at all.
     DeferredChannelMessageWithSource(True) ->
       Present(
         json.object([
@@ -1166,6 +1093,8 @@ fn data(response: InteractionResponse) -> Field(Json) {
     DeferredChannelMessageWithSource(False) -> Absent
 
     UpdateMessage(data) -> Present(update_data_to_json(data))
+
+    ShowModal(form) -> Present(modal.to_json(form))
 
     AutocompleteResult(choices:) ->
       Present(
@@ -1193,7 +1122,10 @@ fn message_data_entries(
       "allowed_mentions",
       wire.put(wire.opt(data.allowed_mentions), mentions.to_json),
     ),
-    #("flags", message.flags_field(data.flags)),
+    #(
+      "flags",
+      message.flags_field(message.flags_for(data.flags, data.components)),
+    ),
     #(
       "components",
       wire.put_list(wire.opt_list(data.components), component.to_json),
@@ -1202,11 +1134,6 @@ fn message_data_entries(
   ]
 }
 
-// -- Endpoints ---------------------------------------------------------------
-
-/// Who to answer. One value, because the ids and the token have to come from
-/// the same interaction: the `Id` tags catch an id swapped for an id, and this
-/// catches the token of the other interaction in flight.
 pub opaque type Responder {
   Responder(
     interaction: id.InteractionId,
@@ -1215,8 +1142,6 @@ pub opaque type Responder {
   )
 }
 
-/// The gateway path. Everything comes off the one INTERACTION_CREATE, so the
-/// three cannot disagree.
 pub fn responding_to(interaction: Interaction) -> Responder {
   Responder(
     interaction: interaction.id,
@@ -1225,8 +1150,6 @@ pub fn responding_to(interaction: Interaction) -> Responder {
   )
 }
 
-/// The HTTP-interactions path, and a token kept somewhere across a restart.
-/// Prefer `responding_to` where there is an `Interaction` to hand.
 pub fn responder(
   interaction interaction: id.InteractionId,
   application application: id.ApplicationId,
@@ -1235,8 +1158,6 @@ pub fn responder(
   Responder(interaction:, application:, token:)
 }
 
-/// `POST /interactions/{interaction.id}/{token}/callback`, the first answer.
-/// Answers 204: use `callback_with_response` if you need the message id.
 pub fn callback(
   api: api.Api,
   responder: Responder,
@@ -1245,7 +1166,6 @@ pub fn callback(
   api.execute(api, callback_call(responder, response))
 }
 
-/// The `Call` for [callback], for building the request without sending it.
 pub fn callback_call(
   responder: Responder,
   response: InteractionResponse,
@@ -1257,8 +1177,6 @@ pub fn callback_call(
   )
 }
 
-/// `POST /interactions/{interaction.id}/{token}/callback?with_response=true`,
-/// answering 200 with the callback resource instead of 204.
 pub fn callback_with_response(
   api: api.Api,
   responder: Responder,
@@ -1267,8 +1185,6 @@ pub fn callback_with_response(
   api.execute(api, callback_with_response_call(responder, response))
 }
 
-/// The `Call` for [callback_with_response], for building the request without
-/// sending it.
 pub fn callback_with_response_call(
   responder: Responder,
   response: InteractionResponse,
@@ -1281,7 +1197,6 @@ pub fn callback_with_response_call(
   |> rest.query(query.one("with_response", True, query.flag))
 }
 
-/// `GET /webhooks/{application.id}/{token}/messages/@original`.
 pub fn get_original_response(
   api: api.Api,
   responder: Responder,
@@ -1289,16 +1204,12 @@ pub fn get_original_response(
   api.execute(api, get_original_response_call(responder))
 }
 
-/// The `Call` for [get_original_response], for building the request without
-/// sending it.
 pub fn get_original_response_call(
   responder: Responder,
 ) -> Call(message.Message) {
   webhook.get_original_message_call(as_webhook(responder), thread: None)
 }
 
-/// `PATCH /webhooks/{application.id}/{token}/messages/@original`. Turns a
-/// deferred response into a real one, and edits one already sent.
 pub fn edit_original_response(
   api: api.Api,
   responder: Responder,
@@ -1307,8 +1218,6 @@ pub fn edit_original_response(
   api.execute(api, edit_original_response_call(responder, body))
 }
 
-/// The `Call` for [edit_original_response], for building the request without
-/// sending it.
 pub fn edit_original_response_call(
   responder: Responder,
   body: Body,
@@ -1316,8 +1225,6 @@ pub fn edit_original_response_call(
   webhook.edit_original_message_call(as_webhook(responder), body, thread: None)
 }
 
-/// `DELETE /webhooks/{application.id}/{token}/messages/@original`, which
-/// works on an ephemeral response as well.
 pub fn delete_original_response(
   api: api.Api,
   responder: Responder,
@@ -1325,15 +1232,10 @@ pub fn delete_original_response(
   api.execute(api, delete_original_response_call(responder))
 }
 
-/// The `Call` for [delete_original_response], for building the request
-/// without sending it.
 pub fn delete_original_response_call(responder: Responder) -> Call(Nil) {
   webhook.delete_original_message_call(as_webhook(responder), thread: None)
 }
 
-/// `POST /webhooks/{application.id}/{token}?wait=true`, an extra message on
-/// the same interaction. Capped at five when the app is user-installed and not
-/// a member of the server, `40094` past that.
 pub fn create_followup(
   api: api.Api,
   responder: Responder,
@@ -1342,8 +1244,6 @@ pub fn create_followup(
   api.execute(api, create_followup_call(responder, body))
 }
 
-/// The `Call` for [create_followup], for building the request without sending
-/// it.
 pub fn create_followup_call(
   responder: Responder,
   body: Body,
@@ -1351,7 +1251,6 @@ pub fn create_followup_call(
   webhook.execute_and_wait_call(as_webhook(responder), body, thread: None)
 }
 
-/// `GET /webhooks/{application.id}/{token}/messages/{message.id}`.
 pub fn get_followup(
   api: api.Api,
   responder: Responder,
@@ -1360,7 +1259,6 @@ pub fn get_followup(
   api.execute(api, get_followup_call(responder, message))
 }
 
-/// The `Call` for [get_followup], for building the request without sending it.
 pub fn get_followup_call(
   responder: Responder,
   message: id.MessageId,
@@ -1368,7 +1266,6 @@ pub fn get_followup_call(
   webhook.get_message_call(as_webhook(responder), message, thread: None)
 }
 
-/// `PATCH /webhooks/{application.id}/{token}/messages/{message.id}`.
 pub fn edit_followup(
   api: api.Api,
   responder: Responder,
@@ -1378,8 +1275,6 @@ pub fn edit_followup(
   api.execute(api, edit_followup_call(responder, message, body))
 }
 
-/// The `Call` for [edit_followup], for building the request without sending
-/// it.
 pub fn edit_followup_call(
   responder: Responder,
   message: id.MessageId,
@@ -1388,7 +1283,6 @@ pub fn edit_followup_call(
   webhook.edit_message_call(as_webhook(responder), message, body, thread: None)
 }
 
-/// `DELETE /webhooks/{application.id}/{token}/messages/{message.id}`.
 pub fn delete_followup(
   api: api.Api,
   responder: Responder,
@@ -1397,8 +1291,6 @@ pub fn delete_followup(
   api.execute(api, delete_followup_call(responder, message))
 }
 
-/// The `Call` for [delete_followup], for building the request without sending
-/// it.
 pub fn delete_followup_call(
   responder: Responder,
   message: id.MessageId,
@@ -1406,16 +1298,6 @@ pub fn delete_followup_call(
   webhook.delete_message_call(as_webhook(responder), message, thread: None)
 }
 
-// -- Shortcuts ---------------------------------------------------------------
-//
-// The `Interaction` off the gateway straight to a `Call`, so a handler writes
-// `interaction.respond(it, message.text("hi"))` rather than assembling a
-// `Responder` and a callback body itself. Each is the plumbing above with the
-// two arguments picked.
-
-/// Reply with a message. Callback type 4. The first response owed within
-/// three seconds; past that Discord drops the interaction and this call
-/// answers 404. `defer` first if the reply takes longer to build.
 pub fn respond(
   api: api.Api,
   interaction: Interaction,
@@ -1424,7 +1306,6 @@ pub fn respond(
   api.execute(api, respond_call(interaction, draft))
 }
 
-/// The bare `Call`, for driving `glyde/rest` yourself.
 pub fn respond_call(
   interaction: Interaction,
   draft: message.Draft,
@@ -1435,10 +1316,6 @@ pub fn respond_call(
   )
 }
 
-/// Show "thinking..." and buy fifteen minutes. Callback type 5. Send within
-/// three seconds, then finish with `edit_response`. The reply is public: the
-/// eventual edit cannot make it ephemeral, so pick `defer_ephemeral` now if
-/// only the invoker should see it.
 pub fn defer(
   api: api.Api,
   interaction: Interaction,
@@ -1446,7 +1323,6 @@ pub fn defer(
   api.execute(api, defer_call(interaction))
 }
 
-/// The `Call` for [defer], for building the request without sending it.
 pub fn defer_call(interaction: Interaction) -> Call(Nil) {
   callback_call(
     responding_to(interaction),
@@ -1454,8 +1330,6 @@ pub fn defer_call(interaction: Interaction) -> Call(Nil) {
   )
 }
 
-/// `defer` with the reply visible only to the invoker. Fixed at defer time:
-/// the eventual `edit_response` cannot change it back to public.
 pub fn defer_ephemeral(
   api: api.Api,
   interaction: Interaction,
@@ -1463,8 +1337,6 @@ pub fn defer_ephemeral(
   api.execute(api, defer_ephemeral_call(interaction))
 }
 
-/// The `Call` for [defer_ephemeral], for building the request without sending
-/// it.
 pub fn defer_ephemeral_call(interaction: Interaction) -> Call(Nil) {
   callback_call(
     responding_to(interaction),
@@ -1472,8 +1344,18 @@ pub fn defer_ephemeral_call(interaction: Interaction) -> Call(Nil) {
   )
 }
 
-/// Turn a deferred response into a real one, or edit one already sent.
-/// `PATCH /webhooks/{application.id}/{token}/messages/@original`.
+pub fn open_modal(
+  api: api.Api,
+  interaction: Interaction,
+  modal: Modal,
+) -> Result(Nil, api.CallFailure) {
+  api.execute(api, open_modal_call(interaction, modal))
+}
+
+pub fn open_modal_call(interaction: Interaction, modal: Modal) -> Call(Nil) {
+  callback_call(responding_to(interaction), ShowModal(modal))
+}
+
 pub fn edit_response(
   api: api.Api,
   interaction: Interaction,
@@ -1482,8 +1364,6 @@ pub fn edit_response(
   api.execute(api, edit_response_call(interaction, edit))
 }
 
-/// The `Call` for [edit_response], for building the request without sending
-/// it.
 pub fn edit_response_call(
   interaction: Interaction,
   edit: message.Edit,
@@ -1494,8 +1374,6 @@ pub fn edit_response_call(
   )
 }
 
-/// A second message on the same interaction, after `respond` or `defer` has
-/// answered it. `POST /webhooks/{application.id}/{token}?wait=true`.
 pub fn followup(
   api: api.Api,
   interaction: Interaction,
@@ -1504,7 +1382,6 @@ pub fn followup(
   api.execute(api, followup_call(interaction, draft))
 }
 
-/// The `Call` for [followup], for building the request without sending it.
 pub fn followup_call(
   interaction: Interaction,
   draft: message.Draft,
@@ -1512,9 +1389,6 @@ pub fn followup_call(
   create_followup_call(responding_to(interaction), message.to_body(draft))
 }
 
-/// This route is `route.Unbound`: it sits in no bucket, so the token cannot
-/// reach a key however the path is written. `credential` keeps it out of the
-/// template and drops the `Authorization` header.
 fn callback_at(responder: Responder) -> List(seg.Seg) {
   [
     seg.lit("interactions"),
@@ -1524,8 +1398,6 @@ fn callback_at(responder: Responder) -> List(seg.Seg) {
   ]
 }
 
-/// Follow-ups are the webhook routes with the application id in the webhook
-/// id's place, which is Discord's own spelling of them.
 fn as_webhook(responder: Responder) -> webhook.Credential {
   webhook.application_credential(
     responder.application,

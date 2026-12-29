@@ -1,11 +1,10 @@
-//// A Discord bot with a `/hello` slash command.
-
 import envoy
 import gleam/erlang/process
 import gleam/io
 import gleam/option.{Some}
 import gleam/otp/static_supervisor as supervisor
 import glyde
+import glyde/api.{describe_failure}
 import glyde/application_command as command
 import glyde/intents
 import glyde/interaction
@@ -15,35 +14,28 @@ pub fn main() -> Nil {
   let assert Ok(token) = envoy.get("DISCORD_TOKEN")
 
   let bot =
-    glyde.new(token:, intents: intents.none())
-    |> glyde.on_ready(fn(api, ready) {
+    glyde.new(state: Nil, token:, intents: intents.none())
+    |> glyde.on_ready(fn(_state, api, ready) {
       io.println("logged in as " <> ready.me.user.username)
-      // Register `/hello`. Discord upserts by name, so this is safe on every
-      // boot. A global command can take up to an hour to appear the first
-      // time.
       case ready.application {
         Some(app) -> {
           let hello =
             command.new_chat_input(name: "hello", description: "say hello")
-          let _ =
-            command.create_global_command(api, app.id, command.global(hello))
-          Nil
+          command.create_global_command(api, app.id, command.global(hello))
+          |> print_failure("could not register /hello")
         }
         _ -> Nil
       }
     })
-    |> glyde.on_interaction(fn(api, it) {
-      // The first response is due within three seconds. `defer` first if the
-      // reply takes longer to build, then finish with `edit_response`.
+    |> glyde.on_interaction(fn(_state, api, it) {
       case it.data {
         interaction.CommandData(name: "hello", ..) -> {
           let who = case interaction.invoking_user(it) {
             Some(user) -> user.username
             _ -> "there"
           }
-          let _ =
-            interaction.respond(api, it, message.text("hello " <> who <> "!"))
-          Nil
+          interaction.respond(api, it, message.text("hello " <> who <> "!"))
+          |> print_failure("could not respond")
         }
         _ -> Nil
       }
@@ -55,4 +47,12 @@ pub fn main() -> Nil {
     |> supervisor.start
 
   process.sleep_forever()
+}
+
+fn print_failure(result: Result(a, api.CallFailure), what: String) -> Nil {
+  case result {
+    Ok(_) -> Nil
+    Error(failure) ->
+      io.println_error(what <> ": " <> describe_failure(failure))
+  }
 }

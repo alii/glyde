@@ -1,12 +1,3 @@
-//// The Discord user object.
-////
-//// One record for everyone else's account: the wire sends the same object
-//// with more or fewer keys, so every field that can go missing has a default.
-//// A webhook author is the thinnest, carrying `id`, `username` and `avatar`.
-////
-//// The fields Discord gates on the `identify` scope live on `CurrentUser`,
-//// which is the only place they are ever populated.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/option.{type Option, None, Some}
@@ -17,50 +8,34 @@ import glyde/rest.{type Call}
 import glyde/rest/seg
 import glyde/wire
 
-/// A Discord account: a person, a bot, or the stand-in for a webhook.
 pub type User {
   User(
     id: id.UserId,
-    /// `""` when the payload has no `username` key: an id and nothing else
-    /// still decodes. `display_name` reads that empty string back as `None`.
     username: String,
-    /// Always "0" now that Discord has dropped discriminators.
     discriminator: String,
-    /// Display name. Null when the account has not set one.
     global_name: Option(String),
-    /// A hash, not a URL. Null when the account uses a default avatar.
     avatar: Option(String),
     bot: Bool,
-    /// The official Discord system account.
     system: Bool,
     banner: Option(String),
-    /// Banner colour as 0xRRGGBB.
     accent_color: Option(Int),
     public_flags: Option(UserFlags),
-    /// The JSON key is `avatar_decoration_data`.
     avatar_decoration: Option(AvatarDecoration),
   )
 }
 
-/// The animated frame some accounts wear around their avatar.
 pub type AvatarDecoration {
   AvatarDecoration(asset: String, sku_id: id.SkuId)
 }
 
-/// The bot's own account, from `GET /users/@me` and `READY.user`. Discord
-/// gates everything below `user` on the `identify` scope, so none of it is
-/// sent for a message author, a mention or a reaction user.
 pub type CurrentUser {
   CurrentUser(
     user: User,
-    /// The account's own language, not a guild's.
     locale: Option(String),
-    /// The full set, including the flags `public_flags` withholds.
     flags: Option(UserFlags),
     premium_type: Option(PremiumType),
     mfa_enabled: Bool,
     verified: Option(Bool),
-    /// Needs the `email` OAuth2 scope. A bot token never has it.
     email: Option(String),
   )
 }
@@ -86,8 +61,6 @@ pub type UserFlag {
   ActiveDeveloper
 }
 
-/// Discord's user-flags table. Bits 4, 5, 11, 12, 13, 15, 20 and 21 are holes,
-/// and 22 is the last named bit.
 fn user_flag_bit(flag: UserFlag) -> Int {
   case flag {
     Staff -> 1
@@ -112,8 +85,6 @@ pub fn has_flag(bits: UserFlags, flag: UserFlag) -> Bool {
   flags.has_bit(bits, user_flag_bit(flag))
 }
 
-/// Which Nitro the account pays for. A value this build has no name for
-/// decodes as `None`.
 pub type PremiumType {
   NoPremium
   NitroClassic
@@ -144,8 +115,6 @@ pub fn premium_type_to_json(value: PremiumType) -> Json {
   json.int(premium_type_to_int(value))
 }
 
-/// Display name, then username. `None` for the empty username `decoder` puts
-/// in when the key is absent, which is a payload of an id and nothing else.
 pub fn display_name(account: User) -> Option(String) {
   case account.global_name {
     Some(name) -> Some(name)
@@ -168,9 +137,6 @@ pub fn decoder() -> Decoder(User) {
   use banner <- wire.opt_field("banner", decode.string)
   use accent_color <- wire.opt_field("accent_color", wire.integer())
   use public_flags <- wire.opt_field("public_flags", flags.decoder())
-  // Soft, not strict: both keys of the decoration object are required, and a
-  // user rides along with nearly every event, so one change to it would
-  // otherwise sink all of them.
   use avatar_decoration <- wire.soft_field(
     "avatar_decoration_data",
     avatar_decoration_decoder(),
@@ -196,7 +162,6 @@ pub fn avatar_decoration_decoder() -> Decoder(AvatarDecoration) {
   decode.success(AvatarDecoration(asset:, sku_id:))
 }
 
-/// The user object is not nested: its keys sit beside these six.
 pub fn current_user_decoder() -> Decoder(CurrentUser) {
   use user <- decode.then(decoder())
   use locale <- wire.opt_field("locale", decode.string)
@@ -216,18 +181,10 @@ pub fn current_user_decoder() -> Decoder(CurrentUser) {
   ))
 }
 
-// -- Endpoints ---------------------------------------------------------------
-//
-// A user id is never a major parameter, so every /users/... route shares one
-// bucket per method and path.
-
-/// `GET /users/@me`, as Get Current User. The bot's own user, which carries
-/// `verified` and `email` that a plain `User` does not have.
 pub fn me(api: api.Api) -> Result(CurrentUser, api.CallFailure) {
   api.execute(api, me_call())
 }
 
-/// The `Call` for [me], for building the request without sending it.
 pub fn me_call() -> Call(CurrentUser) {
   rest.get(
     [seg.lit("users"), seg.lit("@me")],
@@ -235,12 +192,10 @@ pub fn me_call() -> Call(CurrentUser) {
   )
 }
 
-/// `GET /users/{user.id}`, as Get User.
 pub fn get(api: api.Api, user: id.UserId) -> Result(User, api.CallFailure) {
   api.execute(api, get_call(user))
 }
 
-/// The `Call` for [get], for building the request without sending it.
 pub fn get_call(user: id.UserId) -> Call(User) {
   rest.get([seg.lit("users"), seg.id(user)], rest.Decoded(decoder()))
 }

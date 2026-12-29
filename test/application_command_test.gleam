@@ -91,7 +91,6 @@ pub fn context_and_integration_types_round_trip_test() {
   assert command.integration_type_from_int(7) == None
 }
 
-/// An absent `type` means CHAT_INPUT, and Discord omits it often.
 pub fn an_absent_type_means_chat_input_test() {
   let assert Ok(found) =
     parse(
@@ -100,7 +99,6 @@ pub fn an_absent_type_means_chat_input_test() {
   assert found.type_ == command.ChatInput
 }
 
-/// USER and MESSAGE commands carry `""` and never null.
 pub fn a_context_menu_command_has_an_empty_description_test() {
   let assert Ok(found) =
     parse(
@@ -110,8 +108,6 @@ pub fn a_context_menu_command_has_an_empty_description_test() {
   assert found.description == ""
 }
 
-/// A `type` this build has no name for is a glyde bug, so it fails the decode
-/// rather than making every caller unwrap.
 pub fn an_unmodelled_command_type_fails_test() {
   let assert Error(_) =
     parse(
@@ -119,7 +115,6 @@ pub fn an_unmodelled_command_type_fails_test() {
     )
 }
 
-/// `None` is no override; `"0"` is admins only.
 pub fn default_member_permissions_keeps_none_apart_from_zero_test() {
   let assert Ok(defaulted) =
     parse(
@@ -135,7 +130,6 @@ pub fn default_member_permissions_keeps_none_apart_from_zero_test() {
   assert permissions.to_string(perms) == "0"
 }
 
-/// `version` is a snowflake despite the name.
 pub fn version_stays_a_string_test() {
   let assert Ok(found) =
     parse(
@@ -144,8 +138,6 @@ pub fn version_stays_a_string_test() {
   assert found.version == "1234567890123456789"
 }
 
-/// Null means every context and absent means the app did not say; Discord
-/// treats them the same.
 pub fn contexts_and_integration_types_decode_test() {
   let assert Ok(found) =
     parse(
@@ -178,7 +170,6 @@ pub fn localizations_decode_test() {
   assert found.name_localized == Some("anniversaire")
 }
 
-/// Three levels is the deepest Discord allows.
 pub fn options_nest_three_deep_test() {
   let assert Ok(group) =
     parse_option(
@@ -190,8 +181,6 @@ pub fn options_nest_three_deep_test() {
   assert leaf.required == True
 }
 
-/// The same enum the channel model uses; a value it has no name for is
-/// dropped from the list.
 pub fn channel_types_on_an_option_filter_unmodelled_test() {
   let assert Ok(found) =
     parse_option(
@@ -204,8 +193,6 @@ pub fn channel_types_on_an_option_filter_unmodelled_test() {
     ])
 }
 
-/// A bound only exists on the three kinds that have one, so a `min_length` on
-/// an INTEGER is a compile error rather than a 50035.
 pub fn only_the_kinds_with_bounds_carry_them_test() {
   let assert Ok(text) =
     parse_option(
@@ -223,8 +210,6 @@ pub fn only_the_kinds_with_bounds_carry_them_test() {
   assert flag.kind == command.BooleanKind
 }
 
-/// Sending an INTEGER bound back as `5.0` is a 400, so the declared type picks
-/// the variant, not the JSON shape.
 pub fn integer_option_bounds_stay_whole_test() {
   let assert Ok(found) =
     parse_option(
@@ -238,8 +223,6 @@ pub fn integer_option_bounds_stay_whole_test() {
     )
 }
 
-/// A NUMBER bound is a double even when Discord writes it without a decimal
-/// point.
 pub fn number_option_bounds_stay_fractional_test() {
   let assert Ok(written_whole) =
     parse_option(
@@ -264,8 +247,6 @@ pub fn number_option_bounds_stay_fractional_test() {
     )
 }
 
-/// An option whose type this build has no name for is dropped from `options`
-/// on decode, and the known one beside it survives.
 pub fn an_unmodelled_option_type_is_filtered_test() {
   let assert Ok(found) =
     parse(
@@ -281,9 +262,6 @@ pub fn an_unmodelled_option_type_is_filtered_test() {
     )
 }
 
-/// A choice value is the option's own type, so a STRING choice is a `String`
-/// and an INTEGER choice an `Int`, no wrapper to unwrap. The NUMBER case
-/// checks a whole `1` still comes out `1.0`.
 pub fn choice_values_follow_the_declared_option_type_test() {
   let assert Ok(strings) =
     parse_option(
@@ -319,7 +297,6 @@ pub fn choice_value_encodes_in_its_own_type_test() {
     == "0.5"
 }
 
-/// Discord reads a null as an instruction, not as an absence.
 pub fn option_encoding_omits_what_was_never_set_test() {
   let assert Ok(found) =
     parse_option(
@@ -329,8 +306,6 @@ pub fn option_encoding_omits_what_was_never_set_test() {
     == "{\"type\":3,\"name\":\"animal\",\"description\":\"pick one\",\"required\":false}"
 }
 
-/// The same input builds the same bytes every run, which is what makes a
-/// request diffable.
 pub fn option_encoding_round_trips_its_bounds_test() {
   let assert Ok(found) =
     parse_option(
@@ -340,9 +315,6 @@ pub fn option_encoding_round_trips_its_bounds_test() {
     == "{\"type\":4,\"name\":\"count\",\"description\":\"how many\",\"required\":true,\"min_value\":1,\"max_value\":100}"
 }
 
-/// Discord answers 50035 when an optional option comes before a required one,
-/// so the encoder puts the required ones first and keeps the order inside each
-/// group.
 pub fn required_options_are_encoded_first_test() {
   let names =
     [
@@ -364,8 +336,6 @@ pub fn required_options_are_encoded_first_test() {
   assert string.contains(after_second, "\"name\":\"third\"")
 }
 
-/// A subcommand's own options are sorted too. The payload layer only ever sees
-/// the top level, so this has to happen here.
 pub fn a_subcommands_options_are_sorted_as_well_test() {
   let encoded =
     command.sub_command(name: "get", description: "d", options: [
@@ -379,7 +349,6 @@ pub fn a_subcommands_options_are_sorted_as_well_test() {
   assert string.contains(after_who, "\"name\":\"optional\"")
 }
 
-/// One string option used to mean writing sixteen fields.
 pub fn the_constructors_default_everything_discord_defaults_test() {
   assert json.to_string(
       command.option_to_json(command.string_option(
@@ -404,7 +373,6 @@ fn required(
   command.ApplicationCommandOption(..option, required: True)
 }
 
-/// A `Dict` has no stable iteration order, so the encoder sorts.
 pub fn localizations_encode_in_a_stable_order_test() {
   let assert Ok(found) =
     parse_option(
@@ -438,8 +406,6 @@ pub fn decodes_a_full_command_test() {
   assert command.option_kind_type(group.kind) == command.SubCommandGroup
 }
 
-/// An option whose type this build has no name for is `None`, so it never
-/// reaches `options`.
 pub fn an_unmodelled_option_type_decodes_as_none_test() {
   assert json.parse(
       "{\"type\":42,\"name\":\"mystery\",\"description\":\"d\"}",
@@ -454,7 +420,6 @@ pub fn a_command_without_its_required_ids_fails_test() {
   let assert Error(_) = parse("{\"id\":\"1\",\"application_id\":\"2\"}")
 }
 
-/// The guild shape is the shared one, so most of these encode through it.
 fn created(value: command.CreateApplicationCommand) -> String {
   json.to_string(command.guild_to_json(value))
 }
@@ -471,7 +436,6 @@ fn edited_global(value: command.EditGlobalCommand) -> String {
   payload_json(command.edit_global_body(value))
 }
 
-/// What the edit tests pin is the JSON document the body carries.
 fn payload_json(sent: body.Body) -> String {
   let assert body.Form(payload:, files: _) = sent
   json.to_string(json.object(payload))
@@ -489,8 +453,6 @@ pub fn a_slash_command_needs_a_name_and_a_description_test() {
     == "{\"name\":\"ping\",\"description\":\"Check the bot is alive\",\"type\":1}"
 }
 
-/// The kinds differ by one wire number, and the wrong one registers a slash
-/// command where a right-click was meant.
 pub fn each_kind_states_its_own_type_test() {
   let cases = [
     #(command.new_chat_input(name: "ping", description: "d"), "\"type\":1"),
@@ -512,7 +474,6 @@ pub fn a_context_menu_command_is_just_a_name_test() {
     == "{\"name\":\"Pin it\",\"type\":3}"
 }
 
-/// Discord answers 400 to a description or an option on a context-menu command.
 pub fn a_context_menu_command_carries_no_description_test() {
   let encoded = created(command.new_user_command(name: "Report"))
 
@@ -534,8 +495,6 @@ pub fn options_ride_along_in_the_order_given_test() {
     <> ",\"type\":1}"
 }
 
-/// Discord answers 50035 when an optional option comes first, and the encoder
-/// fixes the order rather than passing the mistake on.
 pub fn required_options_are_moved_to_the_front_test() {
   let wanted = command.ApplicationCommandOption(..option("who"), required: True)
 
@@ -551,8 +510,6 @@ pub fn required_options_are_moved_to_the_front_test() {
   assert string.contains(after_wanted, "\"name\":\"maybe\"")
 }
 
-/// A description and an option live on the slash-command kind only, so a
-/// context-menu body has no field to put either in.
 pub fn the_kind_is_what_the_three_constructors_differ_by_test() {
   let menu = command.new_user_command(name: "Report")
   assert menu.kind == command.AsUserCommand
@@ -566,7 +523,6 @@ pub fn the_kind_is_what_the_three_constructors_differ_by_test() {
     )
 }
 
-/// False is Discord's own default, so writing it says nothing.
 pub fn nsfw_is_only_written_when_true_test() {
   let base = command.new_chat_input(name: "ping", description: "d")
 
@@ -578,7 +534,6 @@ pub fn nsfw_is_only_written_when_true_test() {
   )
 }
 
-/// Discord takes permission bitfields as decimal strings, never numbers.
 pub fn admins_only_is_the_string_zero_test() {
   let base = command.new_chat_input(name: "ban", description: "d")
 
@@ -605,8 +560,6 @@ pub fn a_named_permission_keeps_its_decimal_string_test() {
   assert string.contains(created(value), "\"default_member_permissions\":\"4\"")
 }
 
-/// Both are a 400 on a guild command, so only the global shape has a field
-/// for either: `guild_body` takes a value that cannot hold one.
 pub fn install_targets_and_contexts_are_number_arrays_test() {
   let base = command.new_chat_input(name: "ping", description: "d")
 
@@ -622,16 +575,12 @@ pub fn install_targets_and_contexts_are_number_arrays_test() {
     <> "\"integration_types\":[0,1],\"contexts\":[0,2]}"
 }
 
-/// `global` adds those two keys and nothing else, so a command that sets
-/// neither is the same bytes in both scopes.
 pub fn the_two_scopes_agree_on_everything_else_test() {
   let base = command.new_chat_input(name: "ping", description: "d")
 
   assert command.global_body(command.global(base)) == command.guild_body(base)
 }
 
-/// A `Dict` has no stable iteration order, so the encoder sorts by locale and
-/// the same command is always the same bytes.
 pub fn localizations_are_written_in_locale_order_test() {
   let base = command.new_chat_input(name: "ping", description: "d")
 
@@ -662,8 +611,6 @@ pub fn a_body_carries_the_same_fields_as_the_json_test() {
     ])
 }
 
-/// The bulk overwrite is a top-level array, not an object, and until `Body`
-/// could hold one the route had no body builder at all.
 pub fn a_bulk_body_is_a_top_level_array_test() {
   let commands = [
     command.new_chat_input(name: "ping", description: "d"),
@@ -683,8 +630,6 @@ pub fn a_bulk_body_is_a_top_level_array_test() {
     )
 }
 
-/// Discord reads `[]` as "delete every command in this scope", so it has to
-/// survive as an empty array rather than becoming an empty object.
 pub fn an_empty_bulk_body_stays_an_array_test() {
   assert body.encode(
       command.bulk_guild_body([]),
@@ -713,15 +658,11 @@ pub fn an_edit_writes_only_what_was_set_test() {
   assert edited(value) == "{\"description\":\"A better description\"}"
 }
 
-/// An option list is replaced whole, so `Some([])` is how a command loses its
-/// options.
 pub fn an_empty_option_list_clears_the_options_test() {
   assert edited(EditApplicationCommand(..command.edit(), options: Some([])))
     == "{\"options\":[]}"
 }
 
-/// Absent leaves the visibility alone, null restores the default, and "0"
-/// hides the command from everyone but admins.
 pub fn the_three_states_of_the_default_permission_test() {
   let cases = [
     #(Absent, "{}"),
@@ -773,8 +714,6 @@ pub fn an_edited_localization_set_is_sorted_too_test() {
     == "{\"name_localizations\":{\"bg\":\"c\",\"de\":\"a\",\"fr\":\"b\"}}"
 }
 
-/// Discord answers 400 to a null on these five, so they are plain options and
-/// the clear does not typecheck.
 pub fn the_fields_that_cannot_be_cleared_write_a_value_or_nothing_test() {
   let value =
     EditGlobalCommand(
@@ -796,4 +735,18 @@ pub fn an_edit_body_carries_the_same_fields_test() {
 
   assert command.edit_guild_body(value)
     == body.json([#("name", json.string("renamed"))])
+}
+
+pub fn an_attachment_option_can_filter_file_types_test() {
+  let option =
+    command.option(
+      name: "file",
+      description: "d",
+      kind: command.AttachmentKind(file_types: ["image", ".pdf"]),
+    )
+  let wire = json.to_string(command.options_to_json([option]))
+  assert string.contains(wire, "\"file_types\":[\"image\",\".pdf\"]")
+  let assert Ok([Some(back)]) =
+    json.parse(wire, decode.list(command.option_decoder()))
+  assert back.kind == option.kind
 }

@@ -20,6 +20,7 @@ import glyde/interaction.{
 }
 import glyde/mentions
 import glyde/message.{Edit}
+import glyde/modal
 import glyde/permissions
 import glyde/rest
 import glyde/rest/body
@@ -34,8 +35,6 @@ fn options(text: String) -> List(interaction.InteractionOption) {
   decoded
 }
 
-/// A PING carries five keys, and four fields Discord documents as required are
-/// not among them.
 pub fn decodes_a_ping_test() {
   let assert Ok(ping) =
     parse(
@@ -52,8 +51,6 @@ pub fn decodes_a_ping_test() {
   assert dict.size(ping.authorizing_integration_owners) == 0
   assert ping.version == 1
 
-  // The token is opaque, so read it back the way a caller does: through the
-  // callback route it authorises.
   let call = interaction.callback_call(interaction.responding_to(ping), Pong)
   let sent = rest.request(rest.config(rest.unauthenticated()), call)
   assert string.contains(sent.path, "secret")
@@ -72,7 +69,6 @@ pub fn requires_id_application_id_type_and_token_test() {
 const command_body: String =
   "{\"id\":\"3\",\"name\":\"blep\",\"type\":1,\"options\":[{\"name\":\"animal\",\"type\":3,\"value\":\"cat\"}]}"
 
-/// Types 2 and 4 send a byte-identical `data` object and mean opposite things.
 pub fn the_same_data_decodes_two_ways_by_envelope_type_test() {
   let envelope = fn(type_: String) {
     "{\"id\":\"1\",\"application_id\":\"2\",\"type\":"
@@ -91,7 +87,6 @@ pub fn the_same_data_decodes_two_ways_by_envelope_type_test() {
   assert name == "blep"
 }
 
-/// The data decoder is a function of the envelope's type and nothing else.
 pub fn data_decoder_dispatches_on_the_envelope_type_test() {
   let assert Ok(command) =
     json.parse(
@@ -106,18 +101,6 @@ pub fn data_decoder_dispatches_on_the_envelope_type_test() {
       interaction.data_decoder(interaction.AutocompleteInteraction),
     )
   let assert interaction.AutocompleteData(..) = autocomplete
-}
-
-/// An interaction type whose data this build does not model gives `NoData`,
-/// so the envelope's id and token are still there for a caller to answer
-/// "unsupported".
-pub fn an_unmodelled_data_type_gives_no_data_test() {
-  let assert Ok(modal) =
-    json.parse(
-      "{\"custom_id\":\"feedback\"}",
-      interaction.data_decoder(interaction.ModalSubmitInteraction),
-    )
-  assert modal == interaction.NoData
 }
 
 pub fn decodes_a_slash_command_test() {
@@ -137,12 +120,10 @@ pub fn decodes_a_slash_command_test() {
     invoked.data
   assert id.to_string(id) == "3"
   assert type_ == application_command.ChatInput
-  // The registration guild, not the invocation guild.
   assert option.map(guild_id, id.to_string) == Some("7")
   assert interaction.string_option(options, "animal") == Some("cat")
 }
 
-/// `type` is optional on the data object and defaults to CHAT_INPUT.
 pub fn command_data_defaults_to_chat_input_test() {
   let assert Ok(data) =
     json.parse(
@@ -155,8 +136,6 @@ pub fn command_data_defaults_to_chat_input_test() {
   assert resolved == interaction.empty_resolved()
 }
 
-/// A button press and a select submitted with nothing chosen both send an
-/// empty `values`, so `component_type` is the discriminator.
 pub fn component_data_distinguishes_by_type_not_emptiness_test() {
   let assert Ok(button) =
     json.parse(
@@ -184,8 +163,6 @@ pub fn component_data_distinguishes_by_type_not_emptiness_test() {
   assert submission == Some(interaction.StringSelect(values: ["a", "b"]))
 }
 
-/// The entity selects submit ids, not labels, and each one says which kind of
-/// id it sent.
 pub fn entity_select_submissions_carry_typed_ids_test() {
   let assert Ok(users) =
     json.parse(
@@ -215,9 +192,6 @@ pub fn entity_select_submissions_carry_typed_ids_test() {
     == Some(interaction.ChannelSelect(channels: [id.from_string("9")]))
 }
 
-/// A mentionable select mixes the two, and only `resolved` tells them apart.
-/// An id in neither map is neither: tagging it a user would hand a role id to
-/// a route that bans people.
 pub fn a_mentionable_select_splits_users_from_roles_test() {
   let assert Ok(picked) =
     json.parse(
@@ -228,7 +202,6 @@ pub fn a_mentionable_select_splits_users_from_roles_test() {
       interaction.data_decoder(interaction.MessageComponentInteraction),
     )
   let assert interaction.ComponentData(submission:, ..) = picked
-  // "9" is in neither map, so it is dropped rather than tagged.
   assert submission
     == Some(
       interaction.MentionableSelect(mentions: [
@@ -238,8 +211,6 @@ pub fn a_mentionable_select_splits_users_from_roles_test() {
     )
 }
 
-/// `resolved.members` is enough on its own: a guild mentionable select fills
-/// it beside `users`, and a partial one is still a user.
 pub fn a_mentionable_only_in_members_is_a_user_test() {
   let assert Ok(picked) =
     json.parse(
@@ -256,9 +227,6 @@ pub fn a_mentionable_only_in_members_is_a_user_test() {
     )
 }
 
-/// A component type this build does not model gives no submission, and so
-/// does one it knows by name but that submits nothing: type 1 is an action
-/// row and type 4 a text input, and neither sends a component interaction.
 pub fn an_unmodelled_component_submission_is_none_test() {
   let types = [42, 1, 4]
   list.each(types, fn(wire) {
@@ -275,18 +243,65 @@ pub fn an_unmodelled_component_submission_is_none_test() {
   })
 }
 
-/// MODAL_SUBMIT is unmodelled: `type_` names it and `data` is `NoData`.
-pub fn a_modal_submit_decodes_as_no_data_test() {
-  let assert Ok(modal) =
-    parse(
-      "{\"id\":\"1\",\"application_id\":\"2\",\"type\":5,\"token\":\"t\",\"version\":1,\"data\":{\"custom_id\":\"feedback\",\"components\":[]}}",
+pub fn a_modal_submit_decodes_every_answer_test() {
+  let assert Ok(data) =
+    json.parse(
+      "{\"custom_id\":\"form\",\"components\":[{\"type\":18,\"id\":1,\"component\":{\"type\":4,\"id\":2,\"custom_id\":\"name\",\"value\":\"Ada\"}},{\"type\":10,\"id\":3},{\"type\":18,\"id\":4,\"component\":{\"type\":5,\"id\":5,\"custom_id\":\"who\",\"values\":[\"7\"]}},{\"type\":18,\"id\":6,\"component\":{\"type\":19,\"id\":7,\"custom_id\":\"files\",\"values\":[\"9\"]}},{\"type\":18,\"id\":8,\"component\":{\"type\":21,\"id\":9,\"custom_id\":\"radio\",\"value\":null}},{\"type\":18,\"id\":10,\"component\":{\"type\":22,\"id\":11,\"custom_id\":\"boxes\",\"values\":[\"a\",\"b\"]}},{\"type\":18,\"id\":12,\"component\":{\"type\":23,\"id\":13,\"custom_id\":\"box\",\"value\":true}},{\"type\":18,\"id\":14,\"component\":{\"type\":28,\"id\":15,\"custom_id\":\"colour\",\"value\":16711680}},{\"type\":18,\"id\":16,\"component\":{\"type\":99,\"id\":17,\"custom_id\":\"future\",\"value\":\"?\"}},{\"type\":1,\"id\":18,\"components\":[{\"type\":4,\"id\":19,\"custom_id\":\"old\",\"value\":\"\"}]}]}",
+      interaction.data_decoder(interaction.ModalSubmitInteraction),
     )
-  assert modal.type_ == interaction.ModalSubmitInteraction
-  assert modal.data == interaction.NoData
+  let assert interaction.ModalData(custom_id: "form", answers:, ..) = data
+  assert dict.size(answers) == 8
+
+  let answer = interaction.modal_answer(data, _)
+  assert interaction.modal_text(data, "name") == Some("Ada")
+  assert interaction.modal_text(data, "old") == Some("")
+  assert interaction.modal_text(data, "box") == None
+  assert answer("who")
+    == Some(
+      interaction.SelectAnswer(
+        interaction.UserSelect(users: [id.from_string("7")]),
+      ),
+    )
+  assert answer("files") == Some(interaction.FilesAnswer([id.from_string("9")]))
+  assert answer("radio") == Some(interaction.RadioAnswer(None))
+  assert answer("boxes") == Some(interaction.CheckboxesAnswer(["a", "b"]))
+  assert answer("box") == Some(interaction.CheckboxAnswer(True))
+  assert answer("colour") == Some(interaction.ColorAnswer(Some(0xFF0000)))
+  assert answer("future") == None
 }
 
-/// A `type` this build has no name for is a glyde bug, so it fails the decode
-/// and reaches `on_status` as `Undecodable`.
+pub fn a_menu_item_press_decodes_test() {
+  let assert Ok(interaction.ComponentData(custom_id: "edit", submission:, ..)) =
+    json.parse(
+      "{\"component_type\":26,\"id\":3,\"custom_id\":\"edit\"}",
+      interaction.data_decoder(interaction.MessageComponentInteraction),
+    )
+  assert submission == Some(interaction.MenuItemPress)
+}
+
+pub fn a_modal_response_is_type_nine_test() {
+  let form =
+    modal.new(custom_id: "f", title: "F", components: [
+      modal.label("Name", modal.short("name")),
+    ])
+  assert json.to_string(
+      interaction.response_to_json(interaction.ShowModal(form)),
+    )
+    == "{\"type\":9,\"data\":{\"custom_id\":\"f\",\"title\":\"F\",\"components\":["
+    <> "{\"type\":18,\"label\":\"Name\",\"component\":"
+    <> "{\"type\":4,\"custom_id\":\"name\",\"style\":1,\"required\":true}}]}}"
+}
+
+pub fn a_v2_response_sets_the_flag_test() {
+  let data =
+    message.new()
+    |> message.component(component.text("hi"))
+    |> interaction.from_draft
+    |> interaction.ephemeral
+  assert json.to_string(interaction.message_data_to_json(data))
+    == "{\"flags\":32832,\"components\":[{\"type\":10,\"content\":\"hi\"}]}"
+}
+
 pub fn a_future_interaction_type_fails_the_decode_test() {
   let assert Error(_) =
     parse(
@@ -294,7 +309,6 @@ pub fn a_future_interaction_type_fails_the_decode_test() {
     )
 }
 
-/// `Interaction.guild` is a three-field partial, not a full guild.
 pub fn the_guild_field_is_a_three_field_partial_test() {
   let assert Ok(invoked) =
     parse(
@@ -306,7 +320,6 @@ pub fn the_guild_field_is_a_three_field_partial_test() {
   assert server.features == ["COMMUNITY"]
 }
 
-/// Only `id` and `type` are guaranteed on the channel.
 pub fn the_channel_field_is_a_partial_test() {
   let assert Ok(invoked) =
     parse(
@@ -318,8 +331,6 @@ pub fn the_channel_field_is_a_partial_test() {
   assert room.name == None
 }
 
-/// In a guild the invoking user is at `member.user`, and in a DM it is at
-/// `user`. A bot that reads only `user` sees nobody for every guild command.
 pub fn invoking_user_reads_both_shapes_test() {
   let assert Ok(in_guild) =
     parse(
@@ -342,7 +353,6 @@ pub fn invoking_user_reads_both_shapes_test() {
   assert interaction.invoking_user(ping) == None
 }
 
-/// `target_id` is a user id for USER commands and a message id for MESSAGE.
 pub fn context_menu_targets_are_read_by_command_type_test() {
   let assert Ok(on_user) =
     json.parse(
@@ -371,7 +381,6 @@ pub fn context_menu_targets_are_read_by_command_type_test() {
   assert interaction.target_message_id(slash) == None
 }
 
-/// Absent `resolved` is an empty map, so a call site never unwraps first.
 pub fn resolved_is_empty_rather_than_absent_test() {
   let assert Ok(data) =
     json.parse(
@@ -387,8 +396,6 @@ pub fn resolved_is_empty_rather_than_absent_test() {
   assert dict.size(resolved.attachments) == 0
 }
 
-/// An explicit null is the same as an absent key everywhere else in glyde, and
-/// this decoder is all or nothing: one null used to sink the interaction.
 pub fn an_explicit_null_takes_the_default_test() {
   let assert Ok(pinged) =
     parse(
@@ -406,8 +413,6 @@ pub fn an_explicit_null_takes_the_default_test() {
   assert resolved == interaction.empty_resolved()
 }
 
-/// `resolved.members` drops `user`, `deaf` and `mute`. A strict member
-/// decoder there fails every context-menu command and every user select.
 pub fn resolved_members_are_partial_test() {
   let assert Ok(data) =
     json.parse(
@@ -424,8 +429,6 @@ pub fn resolved_members_are_partial_test() {
   assert list.map(membership.roles, id.to_string) == ["9"]
 }
 
-/// A resolved channel carries the invoking user's computed permissions, which
-/// a full `Channel` never does.
 pub fn resolved_channels_carry_the_users_permissions_test() {
   let assert Ok(data) =
     json.parse(
@@ -456,7 +459,6 @@ pub fn resolved_carries_messages_and_attachments_test() {
   assert file.filename == "a.png"
 }
 
-/// A subcommand carries `options` and no `value`.
 pub fn a_subcommand_has_no_value_test() {
   let assert [group] =
     options(
@@ -471,8 +473,6 @@ pub fn a_subcommand_has_no_value_test() {
   assert leaf.value == interaction.StringValue("colour")
 }
 
-/// The value is read by the option's DECLARED type, so the same JSON number
-/// lands in a different variant depending on what the command declared.
 pub fn option_values_follow_the_declared_type_test() {
   let assert [integer] = options("[{\"name\":\"n\",\"type\":4,\"value\":3}]")
   assert integer.value == interaction.IntValue(3)
@@ -487,8 +487,6 @@ pub fn option_values_follow_the_declared_type_test() {
   assert text.value == interaction.StringValue("hi")
 }
 
-/// `3.0` on an INTEGER option and `3` on a NUMBER option each land in the
-/// variant the command declared.
 pub fn whole_numbers_follow_the_declared_type_test() {
   let assert [integer] = options("[{\"name\":\"n\",\"type\":4,\"value\":3.0}]")
   assert integer.value == interaction.IntValue(3)
@@ -501,8 +499,6 @@ pub fn whole_numbers_follow_the_declared_type_test() {
   assert fractional.value == interaction.FloatValue(3.5)
 }
 
-/// Discord validates numeric input in the client only and relays raw
-/// keystrokes, so a focused INTEGER option really can deliver a string.
 pub fn a_focused_numeric_option_may_arrive_as_a_string_test() {
   let assert [half_typed] =
     options("[{\"name\":\"n\",\"type\":4,\"value\":\"12x\",\"focused\":true}]")
@@ -510,7 +506,6 @@ pub fn a_focused_numeric_option_may_arrive_as_a_string_test() {
   assert half_typed.focused == True
 }
 
-/// The five snowflake-valued types all arrive as strings holding the id.
 pub fn snowflake_options_arrive_as_strings_test() {
   list.each([6, 7, 8, 9, 11], fn(declared) {
     let assert [picked] =
@@ -523,15 +518,12 @@ pub fn snowflake_options_arrive_as_strings_test() {
   })
 }
 
-/// One failure here loses the whole INTERACTION_CREATE.
 pub fn an_unmodelled_option_type_decodes_test() {
   let assert [odd] = options("[{\"name\":\"x\",\"type\":77,\"value\":\"v\"}]")
   assert odd.type_ == None
   assert odd.value == interaction.StringValue("v")
 }
 
-/// Autocomplete sends only what the user has typed, so a required option can
-/// be missing and the one being typed can have no value at all.
 pub fn an_autocomplete_option_may_carry_no_value_test() {
   let assert [typing] =
     options("[{\"name\":\"q\",\"type\":3,\"focused\":true}]")
@@ -539,7 +531,6 @@ pub fn an_autocomplete_option_may_carry_no_value_test() {
   assert typing.focused == True
 }
 
-/// `/config set key:<typing>` focuses an option two levels down.
 pub fn focused_option_descends_through_subcommands_test() {
   let nested =
     options(
@@ -567,9 +558,6 @@ pub fn subcommand_path_flattens_the_tree_test() {
   assert list.map(same, fn(leaf) { leaf.name }) == ["animal"]
 }
 
-/// The accessors read the invoked subcommand's parameters, which is the depth
-/// `focused_option` already descends to. A flat scan of the top-level options
-/// answers `None` for every parameter of `/config set key:colour`.
 pub fn the_accessors_descend_through_subcommands_test() {
   let nested =
     options(
@@ -581,12 +569,9 @@ pub fn the_accessors_descend_through_subcommands_test() {
   assert option.map(interaction.user_option(nested, "who"), id.to_string)
     == Some("51")
 
-  // The half of the API that already descended agrees with the other half.
   let assert Some(typing) = interaction.focused_option(nested)
   assert interaction.string_option(nested, typing.name) == Some("colour")
 
-  // A group and a subcommand are the path, not parameters. `subcommand_path`
-  // is what names those.
   assert interaction.find_option(nested, "config") == None
   assert interaction.find_option(nested, "set") == None
 }
@@ -610,7 +595,6 @@ pub fn typed_option_accessors_test() {
     == Some("54")
 }
 
-/// An accessor declines rather than guessing a conversion.
 pub fn an_accessor_declines_the_wrong_type_test() {
   let mixed = options("[{\"name\":\"s\",\"type\":3,\"value\":\"hi\"}]")
   assert interaction.int_option(mixed, "s") == None
@@ -620,8 +604,6 @@ pub fn an_accessor_declines_the_wrong_type_test() {
   assert found.name == "s"
 }
 
-/// A snowflake accessor takes the DECLARED type, not any option that happens
-/// to hold a string. Free text read as a user id goes straight into a route.
 pub fn a_snowflake_accessor_refuses_a_free_text_option_test() {
   let prose =
     options("[{\"name\":\"reason\",\"type\":3,\"value\":\"be nice\"}]")
@@ -630,22 +612,18 @@ pub fn a_snowflake_accessor_refuses_a_free_text_option_test() {
   assert interaction.role_option(prose, "reason") == None
   assert interaction.attachment_option(prose, "reason") == None
 
-  // And it does not take a snowflake option of the wrong kind either.
   let a_role = options("[{\"name\":\"who\",\"type\":8,\"value\":\"53\"}]")
   assert interaction.user_option(a_role, "who") == None
   assert option.map(interaction.role_option(a_role, "who"), id.to_string)
     == Some("53")
 }
 
-/// MENTIONABLE is a user id or a role id, and only `resolved` says which, so
-/// neither accessor will guess at one.
 pub fn a_snowflake_accessor_refuses_a_mentionable_option_test() {
   let either = options("[{\"name\":\"who\",\"type\":9,\"value\":\"53\"}]")
   assert interaction.user_option(either, "who") == None
   assert interaction.role_option(either, "who") == None
 }
 
-/// The accessor that does read one takes `resolved`, which is what settles it.
 pub fn mentionable_option_reads_the_resolved_kind_test() {
   let assert Ok(interaction.CommandData(options: picked, resolved:, ..)) =
     json.parse(
@@ -662,18 +640,12 @@ pub fn mentionable_option_reads_the_resolved_kind_test() {
   assert interaction.mentionable_option(picked, "whom", resolved)
     == Some(interaction.MentionedUser(id.from_string("7")))
 
-  // In neither map, so nothing here says which it is: dropped.
   assert interaction.mentionable_option(picked, "stranger", resolved) == None
 
-  // And it takes the declared type like the other snowflake accessors do.
   assert interaction.mentionable_option(picked, "reason", resolved) == None
   assert interaction.mentionable_option(picked, "missing", resolved) == None
 }
 
-/// The keys are `"0"` and `"1"`, and under a guild install in a bot DM the
-/// value is the literal `"0"`. The sentinel is decoded away, so no reader is
-/// left holding a string that looks like a snowflake: `id.from_string("0")`
-/// does not fail, it mints a guild zero and puts it in a route.
 pub fn the_no_owner_sentinel_is_decoded_away_test() {
   let assert Ok(invoked) =
     parse(
@@ -696,8 +668,6 @@ pub fn the_no_owner_sentinel_is_decoded_away_test() {
     == Some("80351110224678912")
 }
 
-/// A guild install invoked in the guild names it, and there is no sentinel to
-/// step around.
 pub fn authorizing_guild_id_reads_a_real_guild_test() {
   let assert Ok(invoked) =
     parse(
@@ -708,8 +678,6 @@ pub fn authorizing_guild_id_reads_a_real_guild_test() {
   assert interaction.authorizing_user_id(invoked) == None
 }
 
-/// An unparseable key becomes an unknown variant that keeps the key, so two of
-/// them do not collapse onto one entry.
 pub fn an_unparseable_integration_key_does_not_fail_the_decode_test() {
   let assert Ok(invoked) =
     parse(
@@ -753,7 +721,6 @@ pub fn interaction_type_round_trips_test() {
   assert interaction.interaction_type_from_int(6) == None
 }
 
-/// The callback numbering has holes, so a dense index sends the wrong number.
 pub fn callback_type_round_trips_over_its_holes_test() {
   let cases = [
     #(1, interaction.PongCallback),
@@ -787,7 +754,6 @@ pub fn callback_types_encode_as_their_wire_numbers_test() {
     == "4"
 }
 
-/// Without `?with_response=true` the route answers 204 and no body.
 pub fn decodes_a_callback_response_test() {
   let assert Ok(answered) =
     json.parse(
@@ -803,8 +769,6 @@ pub fn decodes_a_callback_response_test() {
   assert posted.content == "done"
 }
 
-/// `type` on a callback and its resource are always sent, so an unmodelled
-/// value is a glyde bug that fails the decode.
 pub fn unmodelled_callback_types_fail_test() {
   let assert Error(_) =
     json.parse(
@@ -818,7 +782,6 @@ pub fn unmodelled_callback_types_fail_test() {
     )
 }
 
-/// A resolved channel's `type` is always sent, so an unmodelled value fails.
 pub fn unmodelled_resolved_channel_type_fails_test() {
   let assert Error(_) =
     json.parse(
@@ -827,7 +790,6 @@ pub fn unmodelled_resolved_channel_type_fails_test() {
     )
 }
 
-/// A deferred response creates no message, so the resource is absent.
 pub fn a_deferred_callback_response_has_no_resource_test() {
   let assert Ok(deferred) =
     json.parse(
@@ -838,8 +800,6 @@ pub fn a_deferred_callback_response_has_no_resource_test() {
   assert deferred.interaction.response_message_id == None
 }
 
-/// The three-second clock starts when Discord created the interaction, so the
-/// budget comes out of the snowflake.
 pub fn the_response_budget_comes_from_the_snowflake_test() {
   let assert Ok(invoked) =
     parse(
@@ -860,7 +820,6 @@ pub fn the_response_budget_comes_from_the_snowflake_test() {
     == 1
 }
 
-/// Past the deadline the answer is 0, so lateness cannot read as time in hand.
 pub fn an_expired_budget_is_zero_test() {
   let assert Ok(invoked) =
     parse(
@@ -873,8 +832,6 @@ pub fn an_expired_budget_is_zero_test() {
     == 0
 }
 
-/// The decoder rejects a non-snowflake id, but `id.from_string` does not, so
-/// one can still reach here. 0 makes the caller defer rather than gamble.
 pub fn a_budget_for_an_unparseable_id_is_zero_test() {
   let assert Ok(fine) =
     parse(
@@ -892,9 +849,6 @@ pub fn a_non_snowflake_id_fails_the_decode_test() {
     )
 }
 
-/// `context` and option types are cosmetic, so an unmodelled value there
-/// yields `None` rather than failing. `channel.type` and `data.type` are
-/// discriminators, so an unmodelled value there fails.
 pub fn unmodelled_enum_handling_test() {
   let assert Ok(invoked) =
     parse(
@@ -915,7 +869,6 @@ pub fn unmodelled_enum_handling_test() {
     )
 }
 
-/// A component interaction carries the message its component was attached to.
 pub fn a_component_interaction_carries_its_message_test() {
   let assert Ok(pressed) =
     parse(
@@ -931,7 +884,6 @@ pub fn version_defaults_to_one_test() {
   assert invoked.version == 1
 }
 
-/// Every branch ends in `NoValue` rather than an error.
 pub fn a_value_of_any_shape_still_decodes_test() {
   let odd_shapes = [
     "[{\"name\":\"n\",\"type\":4,\"value\":null}]",
@@ -966,8 +918,6 @@ fn choice(
   )
 }
 
-/// 4 creates and 7 edits, which is why they are separate variants. The
-/// numbering is `model/interaction`'s, the same table the callback decodes.
 pub fn every_response_states_its_callback_type_test() {
   let cases = [
     #(Pong, interaction.PongCallback, 1),
@@ -983,7 +933,7 @@ pub fn every_response_states_its_callback_type_test() {
     ),
     #(DeferredUpdateMessage, interaction.DeferredUpdateMessageCallback, 6),
     #(
-      UpdateMessage(interaction.update_data(mentions.none())),
+      UpdateMessage(interaction.update_data(mentions.none)),
       interaction.UpdateMessageCallback,
       7,
     ),
@@ -1005,7 +955,6 @@ fn int(value: Int) -> String {
   json.to_string(json.int(value))
 }
 
-/// An empty `data` object would be a message with no content, not an ack.
 pub fn the_acknowledgements_carry_no_data_test() {
   assert encoded(Pong) == "{\"type\":1}"
   assert encoded(DeferredUpdateMessage) == "{\"type\":6}"
@@ -1047,7 +996,6 @@ pub fn ephemeral_keeps_the_flags_already_set_test() {
     == "{\"type\":4,\"data\":{\"content\":\"hi\",\"flags\":68}}"
 }
 
-/// Nothing to clear on a message that does not exist yet.
 pub fn empty_lists_are_omitted_on_a_reply_test() {
   let data =
     MessageCallbackData(
@@ -1065,7 +1013,7 @@ pub fn a_reply_carries_its_mention_policy_test() {
   let data =
     MessageCallbackData(
       ..interaction.text("@everyone hi"),
-      allowed_mentions: Some(mentions.none()),
+      allowed_mentions: Some(mentions.none),
     )
 
   assert encoded(ChannelMessageWithSource(data))
@@ -1096,38 +1044,32 @@ pub fn tts_is_only_written_when_true_test() {
     == "{\"type\":4,\"data\":{\"tts\":true,\"content\":\"hi\"}}"
 }
 
-/// EPHEMERAL is the only flag this response takes.
 pub fn a_public_defer_carries_nothing_test() {
   assert encoded(DeferredChannelMessageWithSource(False)) == "{\"type\":5}"
 }
 
-/// The defer fixes ephemerality for the whole interaction: deferring publicly
-/// and then editing with EPHEMERAL leaks the reply into the channel.
 pub fn an_ephemeral_defer_sets_the_flag_test() {
   assert encoded(DeferredChannelMessageWithSource(True))
     == "{\"type\":5,\"data\":{\"flags\":64}}"
 }
 
-/// Type 4 reads the same empty object as a new message.
 pub fn an_empty_update_changes_nothing_test() {
-  assert encoded(UpdateMessage(interaction.update_data(mentions.none())))
+  assert encoded(UpdateMessage(interaction.update_data(mentions.none)))
     == "{\"type\":7,\"data\":{}}"
 }
 
-/// Setting the content must not decide anything about the buttons.
 pub fn updating_the_content_leaves_the_components_alone_test() {
   let data =
-    Edit(..interaction.update_data(mentions.none()), content: Present("Done"))
+    Edit(..interaction.update_data(mentions.none), content: Present("Done"))
 
   assert encoded(UpdateMessage(data))
     == "{\"type\":7,\"data\":{\"content\":\"Done\","
     <> "\"allowed_mentions\":{\"parse\":[],\"replied_user\":false}}}"
 }
 
-/// Leaving the key out keeps the buttons live.
 pub fn stripping_the_components_sends_an_empty_array_test() {
   let data =
-    Edit(..interaction.update_data(mentions.none()), components: Present([]))
+    Edit(..interaction.update_data(mentions.none), components: Present([]))
 
   assert encoded(UpdateMessage(data))
     == "{\"type\":7,\"data\":{"
@@ -1136,7 +1078,7 @@ pub fn stripping_the_components_sends_an_empty_array_test() {
 }
 
 pub fn the_three_states_of_an_updated_list_test() {
-  let base = interaction.update_data(mentions.none())
+  let base = interaction.update_data(mentions.none)
 
   let cases = [
     #(field.Absent, "{\"type\":7,\"data\":{}}"),
@@ -1152,11 +1094,8 @@ pub fn the_three_states_of_an_updated_list_test() {
   })
 }
 
-/// An update that changes the content and omits the policy is re-parsed with
-/// Discord's defaults, so the policy rides along with `content` and
-/// `components` and stays off everything else.
 pub fn the_policy_rides_with_content_and_components_test() {
-  let base = interaction.update_data(mentions.none())
+  let base = interaction.update_data(mentions.none)
   let policy = "\"allowed_mentions\":{\"parse\":[],\"replied_user\":false}"
 
   let cases = [
@@ -1183,11 +1122,10 @@ pub fn the_policy_rides_with_content_and_components_test() {
   })
 }
 
-/// The rule governs whether the key is written, never what goes in it.
 pub fn the_callers_policy_is_never_rewritten_test() {
   let data =
     Edit(
-      ..interaction.update_data(mentions.all() |> mentions.ping_reply(True)),
+      ..interaction.update_data(mentions.all |> mentions.ping_reply(True)),
       content: Present("hi"),
     )
 
@@ -1199,7 +1137,7 @@ pub fn the_callers_policy_is_never_rewritten_test() {
 pub fn an_update_can_replace_the_attachments_test() {
   let data =
     Edit(
-      ..interaction.update_data(mentions.none()),
+      ..interaction.update_data(mentions.none),
       attachments: attachment.SetAttachments(keep: [], add: []),
     )
 
@@ -1210,7 +1148,7 @@ pub fn an_update_can_replace_the_attachments_test() {
 pub fn an_updated_component_row_is_handed_to_the_encoder_test() {
   let rows = component.rows([component.button("confirm", "Confirm")])
   let data =
-    Edit(..interaction.update_data(mentions.none()), components: Present(rows))
+    Edit(..interaction.update_data(mentions.none), components: Present(rows))
   let encoded_rows = json.to_string(json.array(rows, component.to_json))
 
   assert encoded(UpdateMessage(data))
@@ -1221,7 +1159,6 @@ pub fn an_updated_component_row_is_handed_to_the_encoder_test() {
     <> "}}"
 }
 
-/// An empty list means there is nothing to suggest, so the key is written.
 pub fn no_suggestions_is_still_a_choices_array_test() {
   assert encoded(AutocompleteResult(choices: []))
     == "{\"type\":8,\"data\":{\"choices\":[]}}"
@@ -1241,8 +1178,6 @@ pub fn choices_go_out_in_the_order_given_test() {
     == "{\"type\":8,\"data\":{\"choices\":" <> encoded_choices <> "}}"
 }
 
-/// Discord's limit is 25, and Discord is the one that answers for it: glyde
-/// sends the list it was handed rather than quietly dropping the tail.
 pub fn a_list_past_the_limit_is_sent_whole_test() {
   let choices =
     list.index_map(list.repeat(Nil, 30), fn(_, index) { choice(int(index)) })
@@ -1258,7 +1193,6 @@ pub fn a_list_past_the_limit_is_sent_whole_test() {
     == "{\"type\":8,\"data\":{\"choices\":" <> encoded_choices <> "}}"
 }
 
-/// The multipart body is built from this list.
 pub fn only_the_two_data_carrying_responses_have_files_test() {
   let cases = [
     Pong,
@@ -1266,7 +1200,7 @@ pub fn only_the_two_data_carrying_responses_have_files_test() {
     DeferredChannelMessageWithSource(False),
     DeferredUpdateMessage,
     AutocompleteResult(choices: [choice("alpha")]),
-    UpdateMessage(interaction.update_data(mentions.none())),
+    UpdateMessage(interaction.update_data(mentions.none)),
     ChannelMessageWithSource(interaction.message_data()),
   ]
 
@@ -1291,22 +1225,19 @@ pub fn a_reply_hands_over_its_files_in_order_test() {
     == [first, second]
 }
 
-/// `KeepAttachments` uploads nothing, so it cannot carry files.
 pub fn an_update_uploads_only_what_it_adds_test() {
   let added =
     attachment.file(filename: "new.png", content_type: "image/png", data: <<3>>)
 
   let data =
     Edit(
-      ..interaction.update_data(mentions.none()),
+      ..interaction.update_data(mentions.none),
       attachments: attachment.SetAttachments(keep: [], add: [added]),
     )
 
   assert interaction.response_files(UpdateMessage(data)) == [added]
 }
 
-/// Without a body the callback route cannot be called at all, which is the
-/// one request every interaction bot has to make.
 pub fn a_response_becomes_a_plain_json_body_test() {
   assert interaction.response_body(
       ChannelMessageWithSource(interaction.text("Pong!")),
@@ -1317,8 +1248,6 @@ pub fn a_response_becomes_a_plain_json_body_test() {
     ])
 }
 
-/// `response_files` and the `attachments` array have to number the same list,
-/// so the body pairs them rather than leaving the caller to.
 pub fn a_response_with_a_file_goes_out_multipart_test() {
   let upload =
     attachment.file(filename: "graph.png", content_type: "image/png", data: <<
@@ -1333,22 +1262,18 @@ pub fn a_response_with_a_file_goes_out_multipart_test() {
 
   let assert Some(kind) = content_type
   assert string.starts_with(kind, "multipart/form-data; boundary=\"")
-  // The callback's array lives under `data`, and it is the only one: a second
-  // at the top level is not part of the callback object.
   assert payload_json(wire) == encoded(response)
   assert payload_json(wire)
     == "{\"type\":4,\"data\":{\"attachments\":[{\"id\":0,\"filename\":\"graph.png\"}]}}"
 }
 
-/// An edit that keeps an attachment and uploads another says so once. A
-/// top-level array holding only the upload would delete the kept one.
 pub fn an_update_names_every_attachment_once_test() {
   let added =
     attachment.file(filename: "new.png", content_type: "image/png", data: <<3>>)
 
   let data =
     Edit(
-      ..interaction.update_data(mentions.none()),
+      ..interaction.update_data(mentions.none),
       attachments: attachment.SetAttachments(
         keep: [attachment.keep(id.from_string("999888777"))],
         add: [added],
@@ -1363,7 +1288,6 @@ pub fn an_update_names_every_attachment_once_test() {
   assert string.contains(payload_json(wire), "999888777")
 }
 
-/// The `payload_json` part, which is the whole document Discord reads.
 fn payload_json(wire: body.Wire) -> String {
   let assert body.Bytes(bytes) = wire
   let assert Ok(rendered) = bit_array.to_string(bytes)
@@ -1372,14 +1296,6 @@ fn payload_json(wire: body.Wire) -> String {
   document
 }
 
-// -- Shortcuts ---------------------------------------------------------------
-//
-// Each helper is the plumbing above with the two arguments picked, so the
-// tests here read the request straight off the built `Call` and check the
-// method, path and body Discord would see.
-
-/// A slash command as it arrives on the gateway. The five keys a PING carries
-/// plus `type: 2`, so the token and both ids are known values.
 fn command() -> interaction.Interaction {
   let assert Ok(it) =
     parse(
@@ -1430,7 +1346,7 @@ pub fn defer_ephemeral_sets_only_the_ephemeral_flag_test() {
 
 pub fn edit_response_patches_the_original_message_test() {
   let edit =
-    message.Edit(..message.new_edit(mentions.none()), content: Present("done"))
+    message.Edit(..message.new_edit(mentions.none), content: Present("done"))
   let sent = built(interaction.edit_response_call(command(), edit))
 
   assert sent.method == http.Patch
@@ -1450,8 +1366,6 @@ pub fn followup_posts_to_the_webhook_and_waits_test() {
   assert sent.body == body.Text("{\"content\":\"more\"}")
 }
 
-/// The three keys a callback cannot carry are dropped, and the ones it can
-/// are copied unchanged.
 pub fn from_draft_drops_the_channel_only_keys_test() {
   let draft =
     message.text("hi")
@@ -1459,12 +1373,12 @@ pub fn from_draft_drops_the_channel_only_keys_test() {
     |> message.reply_to(id.from_string("111"))
     |> message.sticker(id.from_string("222"))
     |> message.with_nonce(message.StringNonce("abc"))
-    |> message.allowed_mentions(mentions.none())
+    |> message.allowed_mentions(mentions.none)
 
   assert interaction.from_draft(draft)
     == MessageCallbackData(
       ..interaction.text("hi"),
       tts: True,
-      allowed_mentions: Some(mentions.none()),
+      allowed_mentions: Some(mentions.none),
     )
 }

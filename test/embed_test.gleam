@@ -16,8 +16,6 @@ fn parse(text: String) -> Result(embed.Embed, json.DecodeError) {
   json.parse(text, embed.decoder())
 }
 
-/// A link preview carries no title, description or color, and it is the most
-/// common embed there is.
 pub fn link_preview_embed_decodes_test() {
   let assert Ok(value) =
     parse(
@@ -34,7 +32,6 @@ pub fn link_preview_embed_decodes_test() {
     ))
 }
 
-/// Nothing at all is still a valid embed.
 pub fn empty_embed_decodes_test() {
   let assert Ok(value) = parse("{}")
   assert value.title == None
@@ -87,7 +84,6 @@ pub fn full_rich_embed_decodes_test() {
     ]
 }
 
-/// Discord sends explicit nulls for these on partial objects.
 pub fn explicit_nulls_do_not_fail_the_embed_test() {
   let nulls = [
     "{\"title\":null}", "{\"description\":null}", "{\"color\":null}",
@@ -107,7 +103,6 @@ pub fn null_array_becomes_empty_not_an_error_test() {
   assert value.fields == []
 }
 
-/// Discord writes the same integer field as `2` and as `2.0`.
 pub fn integer_fields_accept_both_json_number_spellings_test() {
   let assert Ok(plain) = parse("{\"color\":3447003,\"flags\":32}")
   let assert Ok(decimal) = parse("{\"color\":3447003.0,\"flags\":32.0}")
@@ -132,15 +127,11 @@ pub fn media_placeholder_fields_decode_test() {
   assert embed.has_media_flag(image.flags, embed.IsAnimated)
 }
 
-/// Discord ships embed types it never documented, so `type` is an open set.
-/// A value this build has no name for decodes as `None` rather than failing
-/// the embed.
 pub fn undocumented_embed_type_tolerated_test() {
   let assert Ok(value) = parse("{\"type\":\"something_new\"}")
   assert value.type_ == None
 }
 
-/// Every documented type has a name, and an unmodelled one is `None`.
 pub fn embed_types_round_trip_test() {
   let table = [
     #("rich", embed.Rich),
@@ -160,7 +151,6 @@ pub fn embed_types_round_trip_test() {
   assert embed.embed_type_from_string("mystery") == None
 }
 
-/// Discord omits `inline` rather than sending false.
 pub fn absent_inline_is_false_test() {
   let assert Ok(value) =
     parse("{\"fields\":[{\"name\":\"n\",\"value\":\"v\"}]}")
@@ -168,7 +158,6 @@ pub fn absent_inline_is_false_test() {
     == [embed.EmbedField(name: "n", value: "v", inline: False)]
 }
 
-/// A malformed footer should not take the whole message down.
 pub fn missing_required_strings_default_rather_than_fail_test() {
   let assert Ok(value) = parse("{\"footer\":{},\"author\":{},\"fields\":[{}]}")
   assert value.footer
@@ -207,7 +196,6 @@ pub fn setters_replace_test() {
   assert built.title == Some("second")
 }
 
-/// `field` is the one setter that appends.
 pub fn fields_append_test() {
   let built =
     embed.new()
@@ -221,14 +209,11 @@ pub fn fields_append_test() {
     ]
 }
 
-/// The url is the only key of the image object that survives a send.
 pub fn image_is_wrapped_in_an_object_test() {
   let encoded = json.to_string(embed.to_json(embed.new() |> embed.image("u")))
   assert encoded == "{\"image\":{\"url\":\"u\"}}"
 }
 
-/// Discord's 6000 counts UTF-16 code units, so an emoji is two, and it spans
-/// every embed on the message rather than each one on its own.
 pub fn character_count_test() {
   let built =
     embed.new()
@@ -242,12 +227,10 @@ pub fn character_count_test() {
   assert embed.character_count([embed.new() |> embed.title("🎮")]) == 2
   assert embed.character_count([]) == 0
 
-  // The ten embeds a message may carry are one budget between them.
   assert embed.character_count([built, built]) == 22
   assert embed.total_character_limit == 6000
 }
 
-/// A built embed reaches Discord as a real HTTP request.
 pub fn an_embed_becomes_a_request_test() {
   let card =
     embed.new()
@@ -280,4 +263,16 @@ fn wire_text(wire: body.Wire) -> String {
     body.Text(text) -> text
     _ -> ""
   }
+}
+
+pub fn an_audio_link_embed_keeps_its_audio_test() {
+  let assert Ok(received) =
+    json.parse(
+      "{\"type\":\"audio\",\"flags\":16,\"audio\":{\"url\":\"a.mp3\",\"content_type\":\"audio/mpeg\"}}",
+      embed.decoder(),
+    )
+  assert received.type_ == Some(embed.Audio)
+  let assert Some(audio) = received.audio
+  assert audio.url == Some("a.mp3")
+  assert embed.has_flag(received.flags, embed.ContainsExplicitContent)
 }

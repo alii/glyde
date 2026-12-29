@@ -11,8 +11,6 @@ import glyde/gateway/presence
 import glyde/intents
 import glyde/token
 
-/// Every inbound frame as one comparable line. `Dispatch` holds a `Dynamic` no
-/// literal can be written for, so it is tested separately.
 fn summary(inbound: frame.Inbound) -> String {
   case inbound {
     frame.Dispatch(seq:, name:, ..) ->
@@ -31,18 +29,15 @@ fn summary(inbound: frame.Inbound) -> String {
 
 fn unreadable(reason: frame.Unreadable) -> String {
   case reason {
-    frame.BadEnvelope -> "bad envelope"
-    frame.NotJson -> "not JSON"
+    frame.BadEnvelope(errors: _) -> "bad envelope"
+    frame.NotJson(error: _) -> "not JSON"
     frame.DispatchWithoutSequence -> "dispatch with no sequence number"
     frame.DispatchWithoutName -> "dispatch with no event name"
-    // Not "no heartbeat_interval": the key can be there and hold 1.5.
-    frame.HelloIntervalUnreadable ->
+    frame.HelloIntervalUnreadable(errors: _) ->
       "hello with an unreadable heartbeat_interval"
   }
 }
 
-/// One row per opcode, plus every way a frame can be unreadable. The first
-/// four rows were captured from live Discord.
 fn frames() -> List(#(String, String)) {
   [
     #(
@@ -57,8 +52,6 @@ fn frames() -> List(#(String, String)) {
       "dispatch 2 GUILD_CREATE",
     ),
 
-    // The documented shapes. op 11 omits `d` entirely, op 1 sends a bare int,
-    // op 7 and op 9 send a bare null and a bare bool.
     #("{\"op\":11}", "heartbeat ack"),
     #("{\"op\":1,\"d\":251}", "heartbeat request"),
     #("{\"op\":1,\"d\":null}", "heartbeat request"),
@@ -68,21 +61,16 @@ fn frames() -> List(#(String, String)) {
     #("{\"op\":10,\"d\":{\"heartbeat_interval\":45000}}", "hello 45000"),
     #("{\"op\":0,\"s\":42,\"t\":\"READY\",\"d\":{}}", "dispatch 42 READY"),
 
-    // The opcode space is sparse: 5 does not exist, and Discord adds more.
     #("{\"op\":5}", "unknown op 5"),
     #("{\"op\":31,\"d\":{\"guild_ids\":[]}}", "unknown op 31"),
     #("{\"op\":43,\"d\":{}}", "unknown op 43"),
     #("{\"op\":99,\"d\":{}}", "unknown op 99"),
     #("{\"op\":-1}", "unknown op -1"),
 
-    // The send-only opcodes are in the table but never arrive, so a gateway
-    // that echoed one back reads the same as an opcode we do not know.
     #("{\"op\":2,\"d\":{}}", "unknown op 2"),
     #("{\"op\":6,\"d\":{}}", "unknown op 6"),
     #("{\"op\":8,\"d\":{}}", "unknown op 8"),
 
-    // A dispatch with no sequence leaves every later heartbeat carrying a
-    // stale one, which comes back as close 4007 much later.
     #("{\"op\":0,\"d\":{}}", "undecodable: dispatch with no sequence number"),
     #(
       "{\"op\":0,\"s\":null,\"t\":\"READY\",\"d\":{}}",
@@ -107,9 +95,6 @@ fn frames() -> List(#(String, String)) {
     ),
     #("{\"op\":10}", "undecodable: hello with an unreadable heartbeat_interval"),
 
-    // JSON with no envelope in it. Not all of these are a missing `op`: two
-    // are not objects at all and one spells the opcode as a string, so the
-    // reason has to be the one thing true of every row.
     #("{\"d\":{},\"s\":1}", "undecodable: bad envelope"),
     #("{\"op\":\"10\"}", "undecodable: bad envelope"),
     #("{}", "undecodable: bad envelope"),
@@ -130,8 +115,6 @@ pub fn parse_table_test() {
   })
 }
 
-/// An unparseable frame must not become a dispatch, which would read
-/// downstream as a real event.
 pub fn nothing_is_ever_fabricated_test() {
   list.each(frames(), fn(row) {
     let #(text, expected) = row
@@ -143,7 +126,6 @@ pub fn nothing_is_ever_fabricated_test() {
   })
 }
 
-/// The raw `d` survives, so an unknown event is still usable by the host.
 pub fn dispatch_keeps_its_payload_test() {
   let assert frame.Dispatch(seq:, name:, data:) =
     frame.parse("{\"op\":0,\"s\":7,\"t\":\"NEW_THING\",\"d\":{\"a\":1}}")
@@ -152,7 +134,6 @@ pub fn dispatch_keeps_its_payload_test() {
   assert decode.run(data, decode.at(["a"], decode.int)) == Ok(1)
 }
 
-/// Scanning the raw JSON for `"op":` breaks on a message that quotes one.
 pub fn message_content_cannot_forge_an_opcode_test() {
   let assert frame.Dispatch(seq:, name:, data:) =
     frame.parse(
@@ -165,7 +146,6 @@ pub fn message_content_cannot_forge_an_opcode_test() {
     == Ok("\"op\":9")
 }
 
-/// Discord adds undocumented fields at any time.
 pub fn unknown_keys_are_ignored_test() {
   assert frame.parse("{\"op\":11,\"_trace\":[\"x\"],\"future\":1}")
     == frame.HeartbeatAck
@@ -173,8 +153,6 @@ pub fn unknown_keys_are_ignored_test() {
     == frame.InvalidSession(resumable: True)
 }
 
-/// Guessing resumable on an unreadable `d` earns another op 9 and loops at
-/// one connection setup per turn. Guessing the other way costs one IDENTIFY.
 pub fn invalid_session_defaults_to_gone_test() {
   let table = [
     "{\"op\":9,\"d\":false}", "{\"op\":9,\"d\":null}", "{\"op\":9}",
@@ -187,8 +165,6 @@ pub fn invalid_session_defaults_to_gone_test() {
     == frame.InvalidSession(resumable: True)
 }
 
-/// A zero interval would arm a repeating timer with no delay, and an interval
-/// past ten minutes is past every timer a shard arms.
 pub fn heartbeat_interval_is_clamped_test() {
   let table = [
     #("0", 1000),
@@ -210,7 +186,6 @@ pub fn heartbeat_interval_is_clamped_test() {
   })
 }
 
-/// Discord writes the interval as `45000` and as `45000.0`.
 pub fn heartbeat_interval_accepts_a_whole_float_test() {
   let whole = ["41250.0", "4.125e4"]
   list.each(whole, fn(literal) {
@@ -219,7 +194,11 @@ pub fn heartbeat_interval_accepts_a_whole_float_test() {
     assert frame.heartbeat_interval_ms(interval) == 41_250
   })
   assert frame.parse("{\"op\":10,\"d\":{\"heartbeat_interval\":1.5}}")
-    == frame.Undecodable(frame.HelloIntervalUnreadable)
+    == frame.Undecodable(
+      frame.HelloIntervalUnreadable(errors: [
+        decode.DecodeError("Int", "Float", ["heartbeat_interval"]),
+      ]),
+    )
 }
 
 fn identity() -> identify.Identity {
@@ -244,7 +223,6 @@ pub fn identify_test() {
     <> "\"large_threshold\":50,\"shard\":[0,1],\"intents\":513}}"
 }
 
-/// The presence object is the same shape op 3 sends, through the same encoder.
 pub fn identify_carries_a_presence_test() {
   let shown =
     presence.Presence(status: presence.Idle(None), activities: [], afk: True)
@@ -259,15 +237,12 @@ pub fn identify_carries_a_presence_test() {
   )
 }
 
-/// Discord reads `"presence": null` as malformed and answers with close 4002.
 pub fn identify_omits_an_unset_presence_test() {
   let payload = frame.outbound_text(identify.identify(identity()))
   assert string.contains(payload, "presence") == False
   assert string.contains(payload, "null") == False
 }
 
-/// `intents` has no default, so dropping a zero produces an IDENTIFY the
-/// gateway refuses.
 pub fn identify_sends_zero_intents_test() {
   let payload =
     frame.outbound_text(identify.identify(
@@ -276,7 +251,6 @@ pub fn identify_sends_zero_intents_test() {
   assert string.contains(payload, "\"intents\":0")
 }
 
-/// The `$os` spelling is deprecated, and all three properties are required.
 pub fn identify_properties_are_unprefixed_test() {
   let payload = frame.outbound_text(identify.identify(identity()))
   assert string.contains(payload, "$") == False
@@ -287,8 +261,6 @@ pub fn identify_properties_are_unprefixed_test() {
   )
 }
 
-/// Two ints in an array, index first. The wrong shape, or the two the wrong
-/// way round, is close 4010, which is fatal.
 pub fn identify_shard_is_a_two_element_array_test() {
   let assert Ok(fleet) = identify.sharding(index: 2, count: 4)
   let payload =
@@ -298,8 +270,6 @@ pub fn identify_shard_is_a_two_element_array_test() {
   assert string.contains(payload, "\"shard\":[2,4]")
 }
 
-/// A fleet the gateway would answer with close 4010 cannot be built, so no
-/// IDENTIFY can carry one.
 pub fn a_shard_outside_its_fleet_cannot_be_built_test() {
   let assert Ok(_) = identify.sharding(index: 0, count: 1)
   let assert Ok(_) = identify.sharding(index: 15, count: 16)
@@ -315,9 +285,6 @@ pub fn a_shard_outside_its_fleet_cannot_be_built_test() {
   assert identify.shard_count(identify.unsharded()) == 1
 }
 
-/// Discord's legal range is 50 to 250, and outside it IDENTIFY is refused.
-/// Clamped where the value is built, so nothing downstream can hold one that
-/// is out of range.
 pub fn large_threshold_is_clamped_test() {
   let table = [#(0, 50), #(49, 50), #(50, 50), #(250, 250), #(251, 250)]
   list.each(table, fn(row) {
@@ -336,8 +303,6 @@ pub fn large_threshold_is_clamped_test() {
   })
 }
 
-/// The field is `seq`: sending `s` reads as a missing sequence and comes back
-/// as close 4007.
 pub fn resume_test() {
   let payload =
     frame.outbound_text(frame.resume(
@@ -351,7 +316,6 @@ pub fn resume_test() {
   assert inner_keys_of(payload) == ["seq", "session_id", "token"]
 }
 
-/// Sequence 0 is legal, so "none yet" is null. Sending 0 earns an op 9.
 pub fn heartbeat_test() {
   let table = [
     #(None, "{\"op\":1,\"d\":null}"),
@@ -379,9 +343,6 @@ fn inner_keys_of(payload: String) -> List(String) {
   fields |> dict.keys |> list.sort(string.compare)
 }
 
-/// `s` and `t` are receive only, and the `op` on the wire is the one the
-/// frame says it is: the two come from the same table, so nothing downstream
-/// has to read the opcode back out of the text.
 pub fn outbound_frames_carry_only_op_and_d_test() {
   let payloads = [
     identify.identify(identity()),
@@ -397,9 +358,6 @@ pub fn outbound_frames_carry_only_op_and_d_test() {
   })
 }
 
-/// Discord's numbers, and the two directions agree. A send side that spelled
-/// one of these differently from the receive side would be a session that
-/// dies on a frame nobody can explain.
 pub fn opcode_table_test() {
   let table = [
     #(frame.OpDispatch, 0),
@@ -420,8 +378,17 @@ pub fn opcode_table_test() {
     assert frame.opcode_from_int(number) == Some(op)
   })
 
-  // 5 was Voice Server Ping and Discord removed it.
   assert frame.opcode_from_int(5) == None
   assert frame.opcode_from_int(12) == None
   assert frame.opcode_from_int(-1) == None
+}
+
+pub fn an_unreadable_frame_says_why_test() {
+  let why = fn(text) {
+    let assert frame.Undecodable(reason:) = frame.parse(text)
+    frame.describe_unreadable(reason)
+  }
+  assert why("") == "not JSON: the JSON stopped early"
+  assert why("{\"s\":1}")
+    == "not an {op, s, t, d} envelope: expected Field, found Nothing at op"
 }

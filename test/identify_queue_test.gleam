@@ -6,7 +6,6 @@ import glyde/identify_queue.{
   Request, Tick, Waiting, Wake,
 }
 
-/// One line of a scenario: the clock, one input, and every output allowed.
 type Step {
   Step(at: Int, input: Input, expect: List(Output))
 }
@@ -28,7 +27,6 @@ fn fleet(max_concurrency: Int) -> Queue {
   )
 }
 
-/// Inclusive of both ends.
 fn upto(first: Int, last: Int) -> List(Int) {
   int.range(from: last, to: first - 1, with: [], run: fn(acc, one) {
     [one, ..acc]
@@ -36,14 +34,12 @@ fn upto(first: Int, last: Int) -> List(Int) {
 }
 
 pub fn rate_limit_key_test() {
-  // #(max_concurrency, shard, key)
   [
     #(16, 17, 1),
     #(16, 0, 0),
     #(16, 16, 0),
     #(4, 15, 3),
     #(1, 7, 0),
-    // Clamped to one bucket rather than used as a modulus.
     #(0, 5, 0),
   ]
   |> list.each(fn(row) {
@@ -62,7 +58,6 @@ pub fn rate_limit_key_test() {
   })
 }
 
-/// A key outside `0 .. max_concurrency - 1` addresses no bucket at all.
 pub fn rate_limit_key_stays_in_range_test() {
   upto(1, 17)
   |> list.each(fn(buckets) {
@@ -103,7 +98,6 @@ pub fn spacing_holds_per_bucket_test() {
   ])
 }
 
-/// Bucket order beats arrival order: shard 3 queued first, shard 2 goes first.
 pub fn buckets_are_served_in_ascending_key_order_test() {
   run(fleet(2), [
     Step(at: 0, input: Request(shard: 0), expect: [Grant(shard: 0)]),
@@ -122,8 +116,6 @@ pub fn buckets_are_served_in_ascending_key_order_test() {
   ])
 }
 
-/// Without the release the bucket waits out the whole hold. With it, only the
-/// five seconds Discord actually asks for.
 pub fn release_frees_the_bucket_sooner_than_the_hold_test() {
   run(fleet(1), [
     Step(at: 0, input: Request(shard: 0), expect: [Grant(shard: 0)]),
@@ -149,7 +141,6 @@ pub fn a_lost_grant_lapses_at_the_hold_deadline_test() {
   ])
 }
 
-/// A shard asking again has given up, so its own stale hold must not block it.
 pub fn re_requesting_clears_the_shards_own_hold_test() {
   run(fleet(1), [
     Step(at: 0, input: Request(shard: 0), expect: [Grant(shard: 0)]),
@@ -189,7 +180,6 @@ pub fn duplicate_requests_queue_once_test() {
       Wake(in_ms: 5000),
     ]),
     Step(at: 5000, input: Tick, expect: [Grant(shard: 1)]),
-    // Nothing left, so the duplicate never became a second entry.
     Step(at: 5000, input: Tick, expect: []),
   ])
 }
@@ -217,13 +207,10 @@ pub fn only_a_grant_spends_the_budget_test() {
     identify_queue.step(queue, now_ms: 0, input: Request(shard: 0))
   assert identify_queue.remaining(queue) == 999
 
-  // A released grant is not refunded: Discord counted the IDENTIFY, and
-  // stalling is recoverable where a reset token is not.
   let #(queue, _) =
     identify_queue.step(queue, now_ms: 10, input: Release(shard: 0))
   assert identify_queue.remaining(queue) == 999
 
-  // A request cancelled before it was ever granted costs nothing at all.
   let #(queue, _) =
     identify_queue.step(queue, now_ms: 10, input: Request(shard: 2))
   let #(queue, _) =
@@ -244,7 +231,6 @@ pub fn a_cancelled_request_does_not_spend_the_slot_test() {
         Note(Waiting(shard: 2, behind: 1)),
         Wake(in_ms: 5000),
       ]),
-      // Shard 1 died while queued, and the tick still costs one grant.
       Step(at: 0, input: Release(shard: 1), expect: [Wake(in_ms: 5000)]),
       Step(at: 5000, input: Tick, expect: [Grant(shard: 2)]),
     ])
@@ -268,7 +254,6 @@ pub fn an_exhausted_budget_denies_rather_than_queues_test() {
       Step(at: 0, input: Request(shard: 2), expect: [
         Deny(shard: 2, refresh_at_ms: 100_000),
       ]),
-      // Nothing is left parked, so no tick repeats the bad news.
       Step(at: 0, input: Tick, expect: []),
       Step(at: 50_000, input: Tick, expect: []),
     ])
@@ -276,7 +261,6 @@ pub fn an_exhausted_budget_denies_rather_than_queues_test() {
   assert identify_queue.remaining(queue) == 0
 }
 
-/// A reset instant in the past sends the caller straight back for a denial.
 pub fn deny_never_points_at_the_past_test() {
   run(identify_queue.new(max_concurrency: 1, remaining: 0, reset_at_ms: 10), [
     Step(at: 60_000, input: Request(shard: 0), expect: [
@@ -287,7 +271,6 @@ pub fn deny_never_points_at_the_past_test() {
 
 pub fn budget_low_starts_at_the_low_water_mark_test() {
   run(identify_queue.new(max_concurrency: 1, remaining: 52, reset_at_ms: 0), [
-    // 51 left, one above the mark.
     Step(at: 0, input: Request(shard: 0), expect: [Grant(shard: 0)]),
     Step(at: 0, input: Release(shard: 0), expect: []),
     Step(at: 5000, input: Request(shard: 1), expect: [
@@ -315,8 +298,6 @@ pub fn waiting_counts_the_queue_ahead_test() {
   ])
 }
 
-/// Each grant carries its own budget note; the waiting note and the wake come
-/// after every bucket has been served.
 pub fn outputs_are_ordered_grants_then_notices_then_wake_test() {
   run(identify_queue.new(max_concurrency: 2, remaining: 51, reset_at_ms: 0), [
     Step(at: 0, input: Request(shard: 1), expect: [
@@ -358,7 +339,6 @@ pub fn wake_after_is_none_when_nothing_waits_test() {
     identify_queue.step(queue, now_ms: 0, input: Request(shard: 4))
   assert identify_queue.wake_after(queue, now_ms: 0) == Some(30_000)
 
-  // An overdue deadline asks for zero, never for a wake in the past.
   assert identify_queue.wake_after(queue, now_ms: 40_000) == Some(0)
 }
 
@@ -375,7 +355,6 @@ pub fn solo_still_spaces_a_reconnect_loop_test() {
 }
 
 pub fn hostile_limits_are_clamped_test() {
-  // `max_concurrency: 0` is one bucket, never a modulus.
   run(identify_queue.new(max_concurrency: 0, remaining: 1000, reset_at_ms: 0), [
     Step(at: 0, input: Request(shard: 0), expect: [Grant(shard: 0)]),
     Step(at: 0, input: Request(shard: 1), expect: [
@@ -387,8 +366,6 @@ pub fn hostile_limits_are_clamped_test() {
   let queue =
     identify_queue.new(max_concurrency: 2, remaining: -5, reset_at_ms: -1)
   assert identify_queue.remaining(queue) == 0
-  // The reset instant is left as given: the denial, not the field, is what is
-  // held to the present.
   run(queue, [
     Step(at: 0, input: Request(shard: 0), expect: [
       Deny(shard: 0, refresh_at_ms: 5000),
@@ -411,10 +388,6 @@ fn granted_keys(queue: Queue, ordering: List(Input)) -> #(Queue, List(Int)) {
   })
 }
 
-/// All 120 orders of five inputs at one instant. Which shard wins a bucket
-/// depends on who asked first, and should. Which buckets get served, and how
-/// much budget that costs, must not: no order may talk a bucket into a second
-/// grant, and a release may land before its own request.
 pub fn every_arrival_order_serves_the_same_buckets_test() {
   [
     Request(shard: 0),
@@ -431,22 +404,16 @@ pub fn every_arrival_order_serves_the_same_buckets_test() {
   })
 }
 
-/// A fake host with a virtual clock, answering grants the way a real shard
-/// would and writing down every one it was given.
 type World {
   World(
     queue: Queue,
     now: Int,
-    /// Inputs scheduled for a later instant.
     due: List(#(Int, Input)),
-    /// Every grant, newest first, as #(instant, shard).
     grants: List(#(Int, Int)),
     denials: List(Int),
   )
 }
 
-/// Shard 3's grant is lost, which a lease-only gate never recovers from.
-/// Shard 6 is closed with 4009 after IDENTIFY and reconnects.
 fn reaction(shard: Int, at: Int, again: Bool) -> List(#(Int, Input)) {
   case shard, again {
     3, _ -> []
@@ -493,7 +460,6 @@ fn next_instant(world: World) -> Option(Int) {
     None, Some(due) -> Some(due)
     Some(gate), Some(due) -> Some(int.min(gate, due))
   }
-  // The clock must move, or a queue that says "now" forever hangs the driver.
   option.map(soonest, fn(at) { int.max(at, world.now + 1) })
 }
 
@@ -539,7 +505,6 @@ pub fn sixteen_shard_ramp_test() {
 
   let grants = list.reverse(world.grants)
 
-  // Every shard identified, and shard 6 twice after its 4009.
   let identified =
     grants
     |> list.map(fn(one) { one.1 })
@@ -549,7 +514,6 @@ pub fn sixteen_shard_ramp_test() {
   assert list.length(grants) == 17
   assert world.denials == []
 
-  // No bucket granted twice inside five seconds.
   upto(0, 3)
   |> list.each(fn(key) {
     let times =
@@ -559,8 +523,6 @@ pub fn sixteen_shard_ramp_test() {
     assert spacing_holds(times) as { "bucket " <> int.to_string(key) }
   })
 
-  // Bucket 3 pays thirty seconds for shard 3's lost grant, then rejoins the
-  // beat. The other three never notice.
   assert grants
     == [
       #(0, 0),

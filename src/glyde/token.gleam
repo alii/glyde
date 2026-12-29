@@ -1,6 +1,3 @@
-//// Bot token for the gateway. Opaque with a closure body so `string.inspect`
-//// and `echo` cannot print it, matching `rest.Token`.
-
 pub opaque type Token {
   Token(reveal: fn() -> String)
 }

@@ -1,12 +1,7 @@
-%% A real TLS socket over loopback, for the one read a script cannot stand in
-%% for: `recv_or_wake`, which waits on the mailbox as well as on ssl.
-
 -module(glyde_wake_test_ffi).
 
 -export([woken_then_read/0]).
 
-%% Starts a reader that would wait a minute, wakes it, then sends it bytes.
-%% Gives back what the woken read said and what the read after it said.
 woken_then_read() ->
     {ok, _} = application:ensure_all_started(ssl),
     Key = [{key, {namedCurve, secp256r1}}, {digest, sha256}],
@@ -23,7 +18,6 @@ woken_then_read() ->
         receive send_bytes -> ok = ssl:send(Shaken, <<"hello">>) end,
         receive stop -> ok end
     end),
-    %% The test chain names no host, and the bytes are what this test is about.
     Unverified = [{verify, verify_none} | lists:keydelete(verify, 1, ClientConfig)],
     {ok, Client} = ssl:connect("localhost", Port, [binary, {active, false} | Unverified]),
     Parent = self(),

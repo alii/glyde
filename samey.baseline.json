@@ -1,0 +1,101 @@
+{
+	"format": 1,
+	"samey": "0.4.0",
+	"known": [
+		{
+			"id": "13e015c5",
+			"size": 15,
+			"copies": [
+				"test/event_channels_test.gleam#payload",
+				"test/event_guilds_test.gleam#payload",
+				"test/event_messages_test.gleam#payload",
+				"test/event_presence_test.gleam#payload",
+				"test/event_session_test.gleam#payload",
+				"test/event_test.gleam#payload",
+				"test/event_voice_test.gleam#payload"
+			]
+		},
+		{
+			"id": "19a03232",
+			"size": 29,
+			"copies": [
+				"test/gateway_test.gleam#commands_wait_for_a_live_connection_test",
+				"test/gateway_test.gleam#reaching_ready_resets_the_no_progress_counter_test",
+				"test/gateway_test.gleam#the_command_window_rolls_over_test",
+				"test/gateway_test.gleam#zlib_live"
+			]
+		},
+		{
+			"id": "1a0d566b",
+			"size": 19,
+			"copies": [
+				"test/application_command_test.gleam#payload_json",
+				"test/channel_test.gleam#payload_json",
+				"test/member_test.gleam#payload_json",
+				"test/message_test.gleam#payload_json",
+				"test/role_test.gleam#payload_json"
+			]
+		},
+		{
+			"id": "2d868616",
+			"size": 23,
+			"copies": [
+				"test/gateway_close_conformance_test.gleam#session_survival_follows_the_disposition_test",
+				"test/gateway_close_test.gleam#session_survives_only_on_resume_test"
+			]
+		},
+		{
+			"id": "72f44581",
+			"size": 35,
+			"copies": [
+				"test/gateway_reassembly_test.gleam#offsets_loop",
+				"test/websocket_frame_test.gleam#offsets_loop"
+			]
+		},
+		{
+			"id": "746bd883",
+			"size": 33,
+			"copies": [
+				"test/internal_websocket_erlang_test.gleam#rfc_nonce",
+				"test/websocket_handshake_test.gleam#rfc_nonce"
+			]
+		},
+		{
+			"id": "77250ede",
+			"size": 41,
+			"copies": [
+				"test/internal_websocket_erlang_test.gleam#rfc_digest",
+				"test/websocket_handshake_test.gleam#rfc_digest"
+			]
+		},
+		{
+			"id": "b68c6d1a",
+			"size": 29,
+			"copies": [
+				"test/websocket_handshake_test.gleam#prefixes",
+				"test/websocket_stream_test.gleam#counting"
+			]
+		},
+		{
+			"id": "c5232858",
+			"size": 15,
+			"copies": [
+				"test/event_channels_test.gleam#decoded",
+				"test/event_guilds_test.gleam#decoded",
+				"test/event_messages_test.gleam#decoded",
+				"test/event_presence_test.gleam#decoded",
+				"test/event_session_test.gleam#decoded",
+				"test/event_test.gleam#decoded",
+				"test/event_voice_test.gleam#decoded"
+			]
+		},
+		{
+			"id": "f1760941",
+			"size": 27,
+			"copies": [
+				"test/rest_headers_test.gleam#missing_counters_stay_absent_test",
+				"test/rest_limiter_conformance_test.gleam#absent_counters_are_absent_not_defaults_test"
+			]
+		}
+	]
+}

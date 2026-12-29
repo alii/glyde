@@ -1,6 +1,3 @@
-//// Every endpoint as one row: the method, the bytes of the target, the
-//// rate-limit template and the major parameter.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/http
 import gleam/json
@@ -10,8 +7,11 @@ import gleam/set
 import gleam/string
 import glyde/application_command
 import glyde/channel
+import glyde/component
 import glyde/gateway_info
 import glyde/guild
+import glyde/permissions
+import support/outcome.{outcome}
 
 import glyde/emoji
 import glyde/id
@@ -25,7 +25,6 @@ import glyde/webhook
 
 import glyde/rest
 import glyde/rest/body.{type Body}
-import glyde/rest/headers
 import glyde/rest/limiter
 import glyde/rest/query
 import glyde/rest/route
@@ -51,7 +50,6 @@ const command_text: String = "987654321098765432"
 
 const interaction_text: String = "846092147101974528"
 
-/// Only unreserved characters, so the expected paths below stay readable.
 const interaction_token: String = "aW50ZXJhY3Rpb24udG9rZW4"
 
 const webhook_text: String = "223704706495545344"
@@ -120,7 +118,6 @@ fn config() -> rest.Config {
   rest.config(rest.bot("MTk4NjIyNDgzNDcxOTI1MjQ4.s3cret"))
 }
 
-/// For the hand-rolled calls below, where the routing is the point.
 fn nothing() -> Decoder(Nil) {
   decode.success(Nil)
 }
@@ -129,8 +126,6 @@ fn payload() -> Body {
   body.json([#("content", json.string("hi"))])
 }
 
-/// The command routes take the payload rather than a body, so the rows below
-/// need one. The smallest command there is: the routing is the point.
 fn slash_command() -> application_command.CreateApplicationCommand {
   application_command.new_chat_input(name: "ping", description: "pong")
 }
@@ -139,7 +134,6 @@ fn global_slash_command() -> application_command.GlobalCommand {
   application_command.global(slash_command())
 }
 
-/// A reaction emoji whose encoding is short enough to read in the table.
 fn fire() -> message.ReactionEmoji {
   message.unicode_emoji("🔥")
 }
@@ -151,20 +145,16 @@ type Row {
     name: String,
     made: Made,
     method: http.Method,
-    /// Path and query as they go on the wire, without the `/api/v10` prefix.
     target: String,
     template: String,
     major: route.Major,
   )
 }
 
-/// A row keeps this rather than the `Call`, because one list cannot hold a
-/// `Call(GatewayBot)` next to a `Call(Nil)`.
 type Made {
   Made(path: String, query: Option(String), route: route.Route)
 }
 
-/// The only place a call's response type has to be known.
 fn row(
   name: String,
   call: rest.Call(a),
@@ -244,7 +234,7 @@ fn message_rows() -> List(Row) {
       message.edit_id_call(
         channel_id(),
         message_id(),
-        message.new_edit(mentions.none()),
+        message.new_edit(mentions.none),
       ),
       http.Patch,
       one_message_path(),
@@ -274,8 +264,6 @@ fn reactions_path() -> String {
   one_message_path() <> "/reactions"
 }
 
-/// The five routes that name an emoji collapse to this template, so the emoji
-/// never earns a bucket of its own.
 const reaction_template: String =
   "/channels/{channel.id}/messages/{id}/reactions/{reaction}"
 
@@ -391,6 +379,22 @@ fn channel_path() -> String {
 
 fn channel_rows() -> List(Row) {
   [
+    row(
+      "get channel member permissions",
+      channel.member_permissions_call(channel_id(), user_id(), implicit: False),
+      http.Get,
+      channel_path() <> "/permissions/member/" <> user_text <> "?implicit=false",
+      "/channels/{channel.id}/permissions/member/{id}",
+      route.ChannelMajor(channel_text),
+    ),
+    row(
+      "get channel role permissions",
+      channel.role_permissions_call(channel_id(), role_id(), implicit: False),
+      http.Get,
+      channel_path() <> "/permissions/role/" <> role_text <> "?implicit=false",
+      "/channels/{channel.id}/permissions/role/{id}",
+      route.ChannelMajor(channel_text),
+    ),
     row(
       "17 get channel",
       channel.get_call(channel_id()),
@@ -531,6 +535,22 @@ fn guild_path() -> String {
 
 fn guild_rows() -> List(Row) {
   [
+    row(
+      "get guild member permissions",
+      guild.member_permissions_call(guild_id(), user_id()),
+      http.Get,
+      guild_path() <> "/permissions/member/" <> user_text,
+      "/guilds/{guild.id}/permissions/member/{id}",
+      route.GuildMajor(guild_text),
+    ),
+    row(
+      "get guild role permissions",
+      guild.role_permissions_call(guild_id(), role_id()),
+      http.Get,
+      guild_path() <> "/permissions/role/" <> role_text,
+      "/guilds/{guild.id}/permissions/role/{id}",
+      route.GuildMajor(guild_text),
+    ),
     row(
       "22 get guild channels",
       guild.channels_call(guild_id()),
@@ -1054,7 +1074,6 @@ fn gateway_info_rows() -> List(Row) {
   ]
 }
 
-/// The row's name is compared too, so a failure names the endpoint.
 pub fn every_route_test() {
   list.each(rows(), fn(row) {
     let found = row.made.route
@@ -1065,30 +1084,25 @@ pub fn every_route_test() {
   })
 }
 
-/// The count and the name-uniqueness together catch a missing row and a row
-/// pasted twice.
-pub fn the_table_holds_seventy_eight_routes_test() {
-  assert list.length(rows()) == 78
+pub fn the_table_holds_eighty_two_routes_test() {
+  assert list.length(rows()) == 82
 
   let names = list.map(rows(), fn(row) { row.name })
-  assert set.size(set.from_list(names)) == 78
+  assert set.size(set.from_list(names)) == 82
 }
 
-/// An unversioned path routes to v6, which is deprecated.
 pub fn every_route_is_versioned_test() {
   list.each(rows(), fn(row) {
     assert string.starts_with(row.made.path, "/api/v10/")
   })
 }
 
-/// A call with no parameters must not end in a bare `?`.
 pub fn no_route_emits_an_empty_query_test() {
   list.each(rows(), fn(row) {
     assert row.made.query != Some("")
   })
 }
 
-/// Anything else classified `Unbound` would stop being rate limited at all.
 pub fn only_the_callback_is_unbound_test() {
   list.each(rows(), fn(row) {
     let expected = row.name == "69 interaction callback"
@@ -1096,7 +1110,6 @@ pub fn only_the_callback_is_unbound_test() {
   })
 }
 
-/// Discord rejects two cursors on one request, so the type carries one.
 pub fn a_message_cursor_emits_exactly_one_parameter_test() {
   let cursors = [
     #(None, ""),
@@ -1123,8 +1136,6 @@ pub fn a_cursor_and_a_limit_travel_together_test() {
   assert query_of(call) == "?after=" <> message_text <> "&limit=100"
 }
 
-/// The route takes `ReactionType`, closed, so the only values that reach
-/// `type` are ones Discord accepts.
 pub fn a_reaction_type_renders_as_its_number_test() {
   let reactions = fn(type_) {
     message.reactions_id_call(
@@ -1142,15 +1153,12 @@ pub fn a_reaction_type_renders_as_its_number_test() {
   assert query_of(reactions(None)) == ""
 }
 
-/// Zero is a value. A library that treats it as absence cannot express it.
 pub fn a_zero_limit_is_sent_test() {
   let call = message.list_call(channel_id(), cursor: None, limit: Some(0))
 
   assert query_of(call) == "?limit=0"
 }
 
-/// The same one-cursor rule on the two id cursors: `before` and `after` page
-/// in opposite directions, and neither type can hold both.
 pub fn an_id_cursor_emits_exactly_one_parameter_test() {
   let bans = fn(cursor) {
     guild.bans_call(guild_id(), cursor: cursor, limit: None)
@@ -1171,8 +1179,6 @@ pub fn an_id_cursor_emits_exactly_one_parameter_test() {
     == "?after=" <> guild_text <> "&with_counts=false"
 }
 
-/// Pins and archived threads page by instant, not by snowflake, so they take
-/// a cursor of their own and a message id will not compile into one.
 pub fn a_time_cursor_travels_as_a_timestamp_test() {
   let before = channel.at_time("2021-04-20T20:40:30.000Z")
   let call = message.pins_call(channel_id(), before: Some(before), limit: None)
@@ -1180,9 +1186,6 @@ pub fn a_time_cursor_travels_as_a_timestamp_test() {
   assert query_of(call) == "?before=2021-04-20T20%3A40%3A30.000Z"
 }
 
-/// Name and topic edits carry an undocumented limit of their own, and the
-/// call asks which it is rather than trusting the caller to remember a second
-/// combinator afterwards.
 pub fn the_name_or_topic_bucket_splits_the_channel_patch_test() {
   let base = channel.edit_guild_channel()
   let renaming = channel.EditGuildChannel(..base, name: Some("general"))
@@ -1194,15 +1197,12 @@ pub fn the_name_or_topic_bucket_splits_the_channel_patch_test() {
   assert route.sublimit(rest.route(split)) == route.Named("name-or-topic")
   assert route.template(rest.route(split)) == route.template(rest.route(plain))
 
-  // A thread edit at the same URL splits on name too.
   let thread = channel.EditThread(..channel.new_edit_thread(), name: Some("t"))
   let split_thread = channel.edit_thread_call(channel_id(), thread)
   assert route.sublimit(rest.route(split_thread))
     == route.Named("name-or-topic")
 }
 
-/// A standard emoji goes out as percent-encoded UTF-8, a custom one as
-/// `name:id`, and a nameless one as `e:id`: Discord reads only the id.
 pub fn reaction_emoji_encoding_test() {
   let emoji = id.from_string("123")
   let cases = [
@@ -1221,9 +1221,6 @@ pub fn reaction_emoji_encoding_test() {
   })
 }
 
-/// An emoji that arrived on a reaction event goes back out as the same path
-/// segment. A custom one deleted since has lost its name, and Discord reads
-/// only the id, so `e` stands in rather than leaving a malformed `:123`.
 pub fn a_wire_emoji_becomes_a_reaction_param_test() {
   let emoji_id = id.from_string("123")
   let cases = [
@@ -1245,8 +1242,6 @@ pub fn a_wire_emoji_becomes_a_reaction_param_test() {
   })
 }
 
-/// Reactions on one message share a bucket however the emoji is spelt.
-/// Clearing them all has no emoji to collapse, so it keeps its own.
 pub fn every_named_reaction_route_shares_one_template_test() {
   let named = [
     message.react_id_call(channel_id(), message_id(), fire()),
@@ -1272,8 +1267,6 @@ pub fn every_named_reaction_route_shares_one_template_test() {
   assert route.template(rest.route(all)) != reaction_template
 }
 
-/// `@me` is a literal, so editing your own member is a different bucket from
-/// editing somebody else's.
 pub fn at_me_is_not_an_id_test() {
   let mine = guild.edit_me_call(guild_id(), member.edit_current_member())
   let theirs =
@@ -1282,8 +1275,6 @@ pub fn at_me_is_not_an_id_test() {
   assert route.template(rest.route(mine)) != route.template(rest.route(theirs))
 }
 
-/// Listing roles and moving them share a path, so the method is part of the
-/// key or one inherits the other's budget.
 pub fn the_method_separates_two_routes_on_one_path_test() {
   let listing = guild.roles_call(guild_id())
   let creating = guild.create_role_call(guild_id(), role.create_role())
@@ -1294,8 +1285,6 @@ pub fn the_method_separates_two_routes_on_one_path_test() {
     != route.key(rest.route(creating), now_ms: 0)
 }
 
-/// Per-guild registrations are limited per guild, so the guild id is the major
-/// even though the application id comes first in the path.
 pub fn guild_commands_take_the_guild_major_test() {
   let global =
     application_command.get_global_commands_call(
@@ -1316,7 +1305,6 @@ pub fn guild_commands_take_the_guild_major_test() {
   )
 }
 
-/// Two guilds must not share a bucket, or one busy server stalls the rest.
 pub fn two_guilds_are_two_buckets_test() {
   let first = guild.roles_call(guild_id())
   let second = guild.roles_call(id.from_string("81384788765712384"))
@@ -1326,13 +1314,10 @@ pub fn two_guilds_are_two_buckets_test() {
     != route.key(rest.route(second), now_ms: 0)
 }
 
-/// A webhook token belongs in the major parameter, never the template, which
-/// is the half of the route a log or a metric label is likely to carry.
 pub fn tokens_stay_out_of_templates_test() {
   let followup = interaction.create_followup_call(responder(), payload())
   let callback = interaction.callback_call(responder(), interaction.Pong)
 
-  // The two decode different types, so they do not fit in one list.
   list.each([rest.route(followup), rest.route(callback)], fn(found) {
     assert string.contains(route.template(found), interaction_token) == False
   })
@@ -1340,8 +1325,6 @@ pub fn tokens_stay_out_of_templates_test() {
   assert string.contains(path_of(followup), interaction_token)
 }
 
-/// A follow-up route is the webhook route with the application id in the
-/// webhook id's place.
 pub fn a_followup_is_a_webhook_call_test() {
   let as_interaction = interaction.get_original_response_call(responder())
   let as_webhook =
@@ -1355,7 +1338,6 @@ pub fn a_followup_is_a_webhook_call_test() {
   assert path_of(as_interaction) == path_of(as_webhook)
 }
 
-/// `wait` changes what comes back, so it is two functions and not a boolean.
 pub fn waiting_on_a_webhook_is_a_query_parameter_test() {
   let fire_and_forget =
     webhook.execute_call(webhook_credential(), payload(), thread: None)
@@ -1383,9 +1365,6 @@ fn authorization_of(call: rest.Call(a)) -> Result(String, Nil) {
   list.key_find(rest.request(config(), call).headers, "authorization")
 }
 
-/// The webhook and interaction routes carry their credential in the path, so
-/// they send no `Authorization` header even out of a bot's `Config`. A 401
-/// there is about that path credential and nothing else.
 pub fn a_path_credential_replaces_the_bot_token_test() {
   let sent =
     webhook.execute_call(webhook_credential(), payload(), thread: None)
@@ -1413,8 +1392,6 @@ pub fn a_callback_can_ask_for_its_response_test() {
   assert route.unbound(rest.route(loud))
 }
 
-/// The delete-message sublimit is read out of the snowflake, so this uses
-/// Discord's own worked example.
 pub fn a_message_knows_when_it_was_created_test() {
   let cases = [
     #("175928847299117063", 1_462_015_105_796),
@@ -1432,8 +1409,6 @@ pub fn a_message_knows_when_it_was_created_test() {
   })
 }
 
-/// Discord splits message deletion three ways by age and says so in no header,
-/// so the route carries the age. Editing the same message does not.
 pub fn deleting_a_message_is_bucketed_by_its_age_test() {
   let born = id.created_at_ms_or(message_id(), default: id.discord_epoch_ms)
   let deleting = rest.route(message.delete_id_call(channel_id(), message_id()))
@@ -1441,7 +1416,7 @@ pub fn deleting_a_message_is_bucketed_by_its_age_test() {
     rest.route(message.edit_id_call(
       channel_id(),
       message_id(),
-      message.new_edit(mentions.none()),
+      message.new_edit(mentions.none),
     ))
 
   let fresh = route.key(deleting, now_ms: born + 10_000)
@@ -1453,13 +1428,11 @@ pub fn deleting_a_message_is_bucketed_by_its_age_test() {
     == route.key(editing, now_ms: born + 1_209_600_000)
 }
 
-/// A 204 route has nothing to decode, and an empty body is not a failure.
 pub fn a_no_content_route_decodes_nothing_test() {
   let call = channel.typing_call(channel_id())
   assert rest.response(call, status: 204, headers: [], body: <<>>) == Ok(Nil)
 }
 
-/// A wrapped endpoint answers in the model.
 pub fn a_json_route_decodes_into_its_model_test() {
   let call = message.get_call(channel_id(), message_id())
 
@@ -1473,7 +1446,6 @@ pub fn a_json_route_decodes_into_its_model_test() {
   assert fetched.author.id == id.from_string("3")
 }
 
-/// An unmodelled endpoint is still `rest.get` and a decoder you wrote.
 pub fn a_hand_rolled_call_keeps_its_own_decoder_test() {
   let call =
     rest.get(
@@ -1487,8 +1459,6 @@ pub fn a_hand_rolled_call_keeps_its_own_decoder_test() {
     == Ok("7")
 }
 
-/// A hand-rolled call gets the same major parameter and goes through the
-/// limiter the same way.
 pub fn a_hand_rolled_call_goes_through_the_limiter_test() {
   let call =
     rest.get(
@@ -1517,15 +1487,13 @@ pub fn a_hand_rolled_call_goes_through_the_limiter_test() {
     )
   assert list.contains(out, limiter.Send(limiter.Ticket(1)))
 
-  // It teaches the limiter too: traffic that goes around one breaks the
-  // invalid-request budget for everything sharing the address.
   let #(state, out) =
     limiter.step(
       state,
       now_ms: 1,
       input: limiter.Settled(
         limiter.Ticket(1),
-        headers.outcome(
+        outcome(
           200,
           [
             #("x-ratelimit-bucket", "abcd"),
@@ -1563,4 +1531,24 @@ fn query_of(call: rest.Call(a)) -> String {
     None -> ""
     Some(text) -> "?" <> text
   }
+}
+
+pub fn a_webhook_message_with_components_asks_for_them_test() {
+  let query_of = fn(body) {
+    let call =
+      webhook.execute_and_wait_call(webhook_credential(), body, thread: None)
+    rest.request(config(), call).query
+  }
+  let body =
+    message.new() |> message.component(component.text("hi")) |> message.to_body
+
+  assert query_of(body) == Some("wait=true&with_components=true")
+  assert query_of(payload()) == Some("wait=true")
+}
+
+pub fn the_permission_routes_read_the_computed_set_test() {
+  let assert Ok(set) =
+    json.parse("{\"permissions\":\"1024\"}", permissions.computed_decoder())
+  assert permissions.allows(set, permissions.ViewChannel)
+  assert !permissions.allows(set, permissions.SendMessages)
 }

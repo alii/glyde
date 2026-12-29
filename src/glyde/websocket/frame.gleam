@@ -1,48 +1,25 @@
-//// RFC 6455 framing for a client, as pure Gleam over `BitArray`. No FFI, no
-//// socket, no randomness.
-////
-//// `decode` and `encode` are one frame each way. `take` feeds decoded frames
-//// into an `Assembly` and hands back whole messages, since a message may
-//// arrive as several frames with control frames in between.
-////
-//// Client role only: an inbound masked frame is rejected, every outbound frame
-//// is masked and sets FIN, and a reserved bit is rejected rather than ignored.
-//// An inbound length padded into a longer form than it needs is accepted.
-//// Close codes stay plain numbers; `glyde/gateway/close` reads them.
-
 import gleam/bit_array
 import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/string
 
-/// RFC 6455 caps a control frame payload at 125 bytes so that a close, ping or
-/// pong can always be sent in one piece.
 pub const max_control_payload: Int = 125
 
-/// Our cap on a declared payload length, 2^53 - 1. The wire allows 63 bits,
-/// which would ask us to buffer a petabyte. Refused, never truncated.
 pub const max_payload_bytes: Int = 9_007_199_254_740_991
 
-/// The three reserved bits, which are only meaningful with an extension.
 const rsv_bits: Int = 0x70
 
 pub type Opcode {
-  /// More of the message that came before.
   Continuation
   Text
   Binary
   Close
   Ping
   Pong
-  /// 3 to 7 and 11 to 15, which RFC 6455 reserves. A value rather than an
-  /// error keeps the codec total; `take` still ends the connection.
   Reserved(code: Int)
 }
 
-/// What `encode` will build. Only these five: a client never sends a reserved
-/// opcode, and a `Continuation` has nothing to continue when every frame out
-/// of here sets FIN.
 pub type Sendable {
   SendText
   SendBinary
@@ -55,13 +32,9 @@ pub type Frame {
   Frame(fin: Bool, opcode: Opcode, payload: BitArray)
 }
 
-/// Why the bytes are not RFC 6455 any more. A value rather than a sentence, so
-/// a caller can act on one without reading English.
 pub type Violation {
   ReservedBitsSet
   InboundFrameMasked
-  /// A declared length above `max_payload_bytes`. The length is not carried:
-  /// the high bytes alone refuse it, before the rest are read.
   PayloadTooLarge
   FragmentedControlFrame(opcode: Opcode)
   ControlPayloadTooLarge(length: Int)
@@ -71,8 +44,6 @@ pub type Violation {
   TextNotUtf8
 }
 
-/// For a log line or a message to a human. A caller deciding what to do reads
-/// the `Violation` itself.
 pub fn violation_to_string(violation: Violation) -> String {
   case violation {
     ReservedBitsSet -> "reserved bits set"
@@ -99,34 +70,24 @@ fn opcode_number(opcode: Opcode) -> String {
 }
 
 pub type Decoded {
-  /// `rest` goes straight back into `decode`: one read often lands several
-  /// frames.
   Complete(frame: Frame, rest: BitArray)
 
   Incomplete
 
-  /// These bytes cannot be a frame. The connection is finished.
   Invalid(reason: Violation)
 }
 
-/// The four bytes a client masks a frame with. RFC 6455 wants them
-/// unpredictable, so draw them from a real random source, never a seeded one.
 pub type Mask {
   Mask(a: Int, b: Int, c: Int, d: Int)
 }
 
-/// Read one frame from the front of a buffer. Total: malformed input is a
-/// value, never a crash.
 pub fn decode(bytes: BitArray) -> Decoded {
   case bytes {
     <<first, second, rest:bytes>> -> {
-      // Reading past a reserved bit would decode an extension's framing as
-      // payload.
       use <- bool.guard(
         int.bitwise_and(first, rsv_bits) != 0,
         Invalid(ReservedBitsSet),
       )
-      // A server must never mask. One that does is not speaking RFC 6455.
       use <- bool.guard(second >= 0x80, Invalid(InboundFrameMasked))
 
       let fin = first >= 0x80
@@ -160,8 +121,6 @@ fn length_of(short: Int, rest: BitArray) -> Length {
     127 ->
       case rest {
         <<a, b, c, d, e, f, g, h, body:bytes>> ->
-          // A byte at a time so the high bits can be checked first: that is
-          // what enforces `max_payload_bytes`.
           case a, b <= 0x1F {
             0, True ->
               Length(
@@ -190,8 +149,6 @@ fn length_of(short: Int, rest: BitArray) -> Length {
 }
 
 fn body_of(fin: Bool, opcode: Opcode, length: Int, body: BitArray) -> Decoded {
-  // Checked on the declared length, before waiting for bytes that would only
-  // be thrown away.
   let control = is_control(opcode)
   use <- bool.guard(control && !fin, Invalid(FragmentedControlFrame(opcode)))
   use <- bool.guard(
@@ -206,17 +163,7 @@ fn body_of(fin: Bool, opcode: Opcode, length: Int, body: BitArray) -> Decoded {
   }
 }
 
-/// Build one frame, masked, with FIN set.
-///
-/// An oversized control payload is not enforced: truncating a pong would break
-/// the echo, and `decode` refuses one on the way in. `close_payload` fits a
-/// close reason for you.
-///
-/// A payload that is not a whole number of bytes is padded with zero bits: a
-/// frame body is counted in bytes, so there is nowhere to put the odd bits.
 pub fn encode(kind: Sendable, payload: BitArray, mask: Mask) -> BitArray {
-  // Before the size is read, because `byte_size` rounds up: an unpadded 12 bit
-  // payload would declare 2 bytes and send 1.
   let payload = bit_array.pad_to_bytes(payload)
   let size = bit_array.byte_size(payload)
   let mask = Mask(byte(mask.a), byte(mask.b), byte(mask.c), byte(mask.d))
@@ -225,14 +172,12 @@ pub fn encode(kind: Sendable, payload: BitArray, mask: Mask) -> BitArray {
 
   bit_array.concat([
     <<first>>,
-    // The mask bit rides on top of whichever length form is used.
     length_bytes(size),
     <<a, b, c, d>>,
     apply_mask(payload, mask, []),
   ])
 }
 
-/// The shortest length form that fits, which is what RFC 6455 asks for.
 fn length_bytes(size: Int) -> BitArray {
   case size < 126, size < 65_536 {
     True, _ -> {
@@ -244,8 +189,6 @@ fn length_bytes(size: Int) -> BitArray {
   }
 }
 
-/// XOR each byte with the mask byte at its index modulo four. Four at a time
-/// keeps the index implicit, so there is no counter to get wrong.
 fn apply_mask(payload: BitArray, mask: Mask, acc: List(BitArray)) -> BitArray {
   let Mask(a, b, c, d) = mask
   case payload {
@@ -257,7 +200,6 @@ fn apply_mask(payload: BitArray, mask: Mask, acc: List(BitArray)) -> BitArray {
     <<w, x, y>> -> joined([<<xor(w, a), xor(x, b), xor(y, c)>>, ..acc])
     <<w, x>> -> joined([<<xor(w, a), xor(x, b)>>, ..acc])
     <<w>> -> joined([<<xor(w, a)>>, ..acc])
-    // `encode` pads first, so nothing but the empty tail reaches this.
     _ -> joined(acc)
   }
 }
@@ -286,8 +228,6 @@ pub fn opcode_to_int(opcode: Opcode) -> Int {
   }
 }
 
-/// RFC 6455 section 5.2. Total, so there is no wider number to trim back into
-/// the nibble and no way to write a frame the opcode field cannot hold.
 fn sendable_to_int(kind: Sendable) -> Int {
   case kind {
     SendText -> 1
@@ -310,23 +250,17 @@ pub fn opcode_from_int(code: Int) -> Opcode {
   }
 }
 
-/// Control frames may appear between a message's fragments, and must arrive
-/// whole and within `max_control_payload`.
 pub fn is_control(opcode: Opcode) -> Bool {
   opcode_to_int(opcode) >= 8
 }
 
 pub type CloseBody {
-  /// No payload. Allowed, and it means the peer gave no code.
   NoCloseCode
 
   CloseCode(code: Int, reason: String)
 
-  /// A single byte, too few to hold a code. Nothing in it to read.
   TruncatedCloseBody
 
-  /// The code read, and the reason after it is not UTF-8. Kept apart from
-  /// `TruncatedCloseBody` because the code is the part a caller acts on.
   UnreadableReason(code: Int)
 }
 
@@ -337,15 +271,13 @@ pub fn close_body(payload: BitArray) -> CloseBody {
       let code = hi * 256 + lo
       case bit_array.to_string(reason) {
         Ok(reason) -> CloseCode(code:, reason:)
-        Error(_) -> UnreadableReason(code:)
+        Error(Nil) -> UnreadableReason(code:)
       }
     }
     _ -> TruncatedCloseBody
   }
 }
 
-/// The reason is cut on a codepoint boundary to fit beside the code. Trims
-/// rather than fails: a reason is a courtesy, a dropped connection is not.
 pub fn close_payload(code: Int, reason: String) -> BitArray {
   let code = int.bitwise_and(code, 0xFFFF)
   let hi = code / 256
@@ -381,17 +313,12 @@ fn utf8_width(codepoint: Int) -> Int {
   }
 }
 
-/// A message being put back together. Unbounded; `assembly_bytes` gives the
-/// held size for a caller that wants to cap it.
 pub type Assembly {
   Idle
 
-  /// `text` is taken from the first fragment, since continuations no longer
-  /// say.
   Fragmented(text: Bool, payload: BitArray)
 }
 
-/// Bytes held in a partly assembled message.
 pub fn assembly_bytes(assembly: Assembly) -> Int {
   case assembly {
     Idle -> 0
@@ -399,7 +326,6 @@ pub fn assembly_bytes(assembly: Assembly) -> Int {
   }
 }
 
-/// A complete message, or a control frame, which is always complete.
 pub type Message {
   TextMessage(text: String)
   BinaryMessage(bytes: BitArray)
@@ -409,26 +335,19 @@ pub type Message {
 }
 
 pub type Taken {
-  /// A control frame that arrived between fragments hands the assembly back
-  /// untouched.
   Whole(message: Message, assembly: Assembly)
 
-  /// A fragment stored. Nothing to deliver yet.
   Held(assembly: Assembly)
 
-  /// The fragment sequence is broken, so the connection is finished.
   Broken(reason: Violation)
 }
 
-/// Feed one decoded frame to the message assembler. A control frame may arrive
-/// between fragments: it is delivered alone and leaves the assembly alone.
 pub fn take(assembly: Assembly, frame: Frame) -> Taken {
   case frame.opcode {
     Ping -> Whole(PingMessage(frame.payload), assembly)
     Pong -> Whole(PongMessage(frame.payload), assembly)
     Close -> Whole(CloseMessage(close_body(frame.payload)), assembly)
 
-    // RFC 6455 says to fail the connection on an opcode we do not know.
     Reserved(code) -> Broken(ReservedOpcode(code))
 
     Continuation ->
@@ -458,12 +377,10 @@ pub fn take(assembly: Assembly, frame: Frame) -> Taken {
 fn deliver(text: Bool, payload: BitArray) -> Taken {
   case text {
     False -> Whole(BinaryMessage(payload), Idle)
-    // Checked on the assembled message, never a fragment: a codepoint may be
-    // split across two frames.
     True ->
       case bit_array.to_string(payload) {
         Ok(text) -> Whole(TextMessage(text), Idle)
-        Error(_) -> Broken(TextNotUtf8)
+        Error(Nil) -> Broken(TextNotUtf8)
       }
   }
 }

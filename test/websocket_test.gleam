@@ -1,6 +1,3 @@
-//// Only what needs no peer: the close codes, and the events a dial that never
-//// connected still owes the caller.
-
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{Some}
@@ -30,14 +27,12 @@ fn ok(made: Result(sendcode.SendCode, Int)) -> Bool {
   }
 }
 
-/// Refused before a socket is opened, so this touches no network.
 fn undiallable() -> #(String, websocket.Socket) {
   let key = "undiallable"
   let _ = remember(key, [])
   #(key, websocket.open("ws://gateway.discord.gg/"))
 }
 
-/// The dial has already failed and the caller has still heard nothing.
 pub fn open_reports_nothing_until_the_first_turn_test() {
   let #(key, socket) = undiallable()
   assert recall(key) == []
@@ -56,7 +51,6 @@ pub fn a_failed_dial_arrives_as_failed_then_closed_test() {
   assert websocket.finished(socket)
 }
 
-/// Turning a finished socket is how a reader loop learns it should stop.
 pub fn turning_a_finished_socket_reports_nothing_test() {
   let #(key, socket) = undiallable()
   let socket = websocket.turn(socket, timeout: 0, report: collect(key))
@@ -68,7 +62,6 @@ pub fn turning_a_finished_socket_reports_nothing_test() {
   assert websocket.finished(socket)
 }
 
-/// None of them raises, and none of them puts the socket back up.
 pub fn a_socket_that_never_connected_refuses_every_write_test() {
   let #(_, socket) = undiallable()
   let assert Ok(bye) = sendcode.new(1000)
@@ -82,7 +75,6 @@ pub fn a_socket_that_never_connected_refuses_every_write_test() {
   assert !websocket.live(websocket.drop(socket))
 }
 
-/// Refusing a write must not eat the close the caller is still owed.
 pub fn a_refused_write_still_owes_the_close_test() {
   let #(key, socket) = undiallable()
   let socket = websocket.send_text(socket, "hi")
@@ -94,8 +86,6 @@ pub fn a_refused_write_still_owes_the_close_test() {
   assert websocket.finished(socket)
 }
 
-/// A callback has nowhere to put what it is handed, so the process dictionary
-/// stands in for a mutable cell. A test is the one place that is not a mistake.
 fn collect(key: String) -> fn(transport.Event) -> Nil {
   fn(event) {
     let _ = remember(key, [event, ..recall(key)])
@@ -106,7 +96,5 @@ fn collect(key: String) -> fn(transport.Event) -> Nil {
 @external(erlang, "erlang", "put")
 fn remember(key: String, events: List(transport.Event)) -> Dynamic
 
-/// Newest first. Safe only after a `remember`: a missing key answers with an
-/// atom, not a list.
 @external(erlang, "erlang", "get")
 fn recall(key: String) -> List(transport.Event)

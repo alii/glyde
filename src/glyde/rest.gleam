@@ -1,23 +1,6 @@
-//// A Discord call as data. `rest.request` builds a `gleam_http`
-//// `Request(Wire)`; `rest.route` gives the limiter its scheduling identity.
-////
-//// ```gleam
-//// let config = rest.config(rest.bot(token))
-////
-//// let call =
-////   rest.post(
-////     [seg.lit("channels"), seg.channel(channel_id), seg.lit("messages")],
-////     body.json([#("content", json.string("pong"))]),
-////     rest.Decoded(message.decoder()),
-////   )
-////
-//// // Send it with any HTTP client, then hand the answer back to the call.
-//// let posted = rest.response(call, status, headers, bytes)
-//// ```
-
 import gleam/bit_array
 import gleam/dynamic/decode.{type Decoder}
-import gleam/http.{type Header, Delete, Get, Https, Patch, Post, Put}
+import gleam/http.{Delete, Get, Https, Patch, Post, Put}
 import gleam/http/request.{type Request, Request}
 import gleam/int
 import gleam/json
@@ -36,40 +19,27 @@ import glyde/rest/seg.{type Seg}
 
 pub const host: String = "discord.com"
 
-/// An unversioned path routes to the deprecated v6, so this is never optional.
 pub const api_version: Int = version.number
 
-/// For a request built by hand rather than from a `Call`. Gleam cannot
-/// concatenate constants, so a test pins it against `host` and `api_version`.
 pub const base_url: String = "https://discord.com/api/v10"
 
-/// Discord's required shape; without it Cloudflare answers a misleading
-/// "invalid form body". Keep the version in step with `gleam.toml`.
 pub const user_agent: String =
   "DiscordBot (https://github.com/alii/glyde, 1.0.0)"
 
-/// Discord requires the boundary to be absent from the parts, not
-/// unpredictable, and `body.encode` grows this one when a part contains it.
 pub const boundary: Boundary = body.default_boundary
 
-/// Opaque and with no `to_string`, so the token cannot reach a log line. A
-/// closure, not a field, because `string.inspect` ignores opaqueness.
 pub opaque type Token {
   Token(authorization: fn() -> Option(String))
 }
 
-/// A bot token, sent as `Authorization: Bot <token>`.
 pub fn bot(token: String) -> Token {
   Token(fn() { Some("Bot " <> token) })
 }
 
-/// An OAuth2 access token, sent as `Authorization: Bearer <token>`.
 pub fn bearer(token: String) -> Token {
   Token(fn() { Some("Bearer " <> token) })
 }
 
-/// No `Authorization` header. The webhook and interaction routes drop theirs
-/// from the segments, so this is for a route glyde does not wrap.
 pub fn unauthenticated() -> Token {
   Token(fn() { None })
 }
@@ -77,7 +47,6 @@ pub fn unauthenticated() -> Token {
 pub type Config {
   Config(
     token: Token,
-    /// Overridable for a proxy or a recording double.
     host: String,
     api_version: Int,
     user_agent: String,
@@ -85,21 +54,14 @@ pub type Config {
   )
 }
 
-/// The defaults. Reach any of them with a record update.
 pub fn config(token: Token) -> Config {
   Config(token:, host:, api_version:, user_agent:, boundary:)
 }
 
-/// Same environment, a different credential. A second `rest.config` would
-/// re-default `host`, `api_version`, `user_agent` and `boundary`, throwing
-/// away the proxy host you set.
 pub fn with_token(config: Config, token: Token) -> Config {
   Config(..config, token:)
 }
 
-/// One Discord call, described and inert. Parameterised by what the endpoint
-/// returns. The bot token lives in `Config` and never here; a webhook or
-/// interaction credential is part of the path, and `auth` says so.
 pub opaque type Call(a) {
   Call(
     route: Route,
@@ -112,24 +74,16 @@ pub opaque type Call(a) {
   )
 }
 
-/// Where a call's credential comes from. Derived from the segments in `build`:
-/// a `seg.webhook` or `seg.credential` in the path means `InPath`, so a route
-/// that carries a path secret cannot forget to drop the bot token.
 type Auth {
   FromConfig
-  /// The credential is already a path segment. Sending the bot token as well
-  /// would make a 401 ambiguous between the two.
   InPath
 }
 
 pub type Expect(a) {
   Decoded(Decoder(a))
-  /// A 204 endpoint. `a` is what to return; usually `Nil`.
   NoContent(a)
 }
 
-/// `glyde/rest/error` has the questions worth asking of one: `retry_advice`,
-/// `counts_as_invalid_request`, `is_token_fatal`.
 pub type Failure =
   ApiError
 
@@ -167,18 +121,10 @@ fn build(
   Call(route:, path:, query: [], reason: None, body: content, expect:, auth:)
 }
 
-/// Add query parameters. They accumulate rather than replace, so a repeated
-/// key produces `?id=1&id=2`, which is how Discord reads one. `query.to_string`
-/// spells them out, percent-encoded, when the request is built.
-///
-/// Only `glyde/rest/query` can build a `Param`, so absence has no spelling
-/// here either: there is nothing to hand in for a parameter you are omitting.
 pub fn query(call: Call(a), params: List(Param)) -> Call(a) {
   Call(..call, query: list.append(call.query, params))
 }
 
-/// `X-Audit-Log-Reason`, percent-encoded: a line break in a header value would
-/// split the request. Discord's 512 character limit is not enforced here.
 pub fn reason(call: Call(a), why: String) -> Call(a) {
   case why {
     "" -> Call(..call, reason: None)
@@ -186,24 +132,18 @@ pub fn reason(call: Call(a), why: String) -> Call(a) {
   }
 }
 
-/// Split this call into its own rate-limit bucket, for a Discord sublimit.
 pub fn split_bucket(call: Call(a), name: String) -> Call(a) {
   Call(..call, route: with_sublimit(call.route, Named(name)))
 }
 
-/// Bucket a message deletion by the target's age. Discord splits these and
-/// says so in no header (discord-api-docs#1295); the limiter picks the band.
 pub fn age_bucket(call: Call(a), created_at_ms: Int) -> Call(a) {
   Call(..call, route: with_sublimit(call.route, Aged(created_at_ms)))
 }
 
-/// The scheduling identity. Available without building a `Request`.
 pub fn route(call: Call(a)) -> Route {
   call.route
 }
 
-/// Always HTTPS, so no config field can send a token in the clear. A plain
-/// HTTP double is one `request.set_scheme` away.
 pub fn request(config: Config, call: Call(a)) -> Request(Wire) {
   let #(content_type, wire) = body.encode(call.body, boundary: config.boundary)
   Request(
@@ -218,22 +158,17 @@ pub fn request(config: Config, call: Call(a)) -> Request(Wire) {
   )
 }
 
-/// `request` with the body already flattened to bytes, for an HTTP client that
-/// takes `BitArray`. Saves the caller reaching into `body.to_bits`.
 pub fn request_bytes(config: Config, call: Call(a)) -> Request(BitArray) {
   request.map(request(config, call), body.to_bits)
 }
 
-/// Interpret a response with the decoder the `Call` carries. Success is the
-/// whole 2xx range: 201 and 204 are everyday Discord answers.
 pub fn response(
   call: Call(a),
   status status: Int,
-  headers headers: List(Header),
+  headers headers: List(#(String, String)),
   body body: BitArray,
 ) -> Result(a, Failure) {
   case status >= 200 && status < 300, call.expect {
-    // A NoContent call never reads its body, so do not let one fail on it.
     True, NoContent(value) -> Ok(value)
     True, Decoded(decoder) -> {
       use text <- result.try(read_body(status, headers, body))
@@ -247,12 +182,9 @@ pub fn response(
   }
 }
 
-/// Discord answers in UTF-8 everywhere, so a body that is not text came from
-/// something in between. Reading it as an empty one would report a proxy's
-/// binary page as a JSON decode failure.
 fn read_body(
   status: Int,
-  headers: List(Header),
+  headers: List(#(String, String)),
   body: BitArray,
 ) -> Result(String, Failure) {
   case bit_array.to_string(body) {
@@ -266,12 +198,11 @@ fn headers_for(
   config: Config,
   call: Call(a),
   content_type: Option(String),
-) -> List(Header) {
+) -> List(#(String, String)) {
   let authorization = case call.auth {
     FromConfig -> config.token.authorization()
     InPath -> None
   }
-  // Lowercase, which HTTP/2 requires on the wire.
   [
     option.map(authorization, fn(value) { #("authorization", value) }),
     Some(#("user-agent", config.user_agent)),

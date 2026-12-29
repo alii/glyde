@@ -1,6 +1,3 @@
-//// Who is doing what: TYPING_START today. USER_UPDATE decodes straight to
-//// `glyde/user`, and PRESENCE_UPDATE is not modelled yet.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/option.{type Option}
 import glyde/id
@@ -12,10 +9,7 @@ pub type TypingStart {
     channel_id: id.ChannelId,
     guild_id: Option(id.GuildId),
     user_id: id.UserId,
-    /// UNIX SECONDS. Not milliseconds and not ISO-8601, and the only unix
-    /// timestamp anywhere in the dispatch surface.
     timestamp: Int,
-    /// Present on a guild channel, absent in a DM.
     member: Option(member.GuildMember),
   )
 }

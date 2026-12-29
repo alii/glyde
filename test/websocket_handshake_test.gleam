@@ -3,20 +3,15 @@ import gleam/list
 import gleam/string
 import glyde/websocket/handshake
 
-// The worked example in RFC 6455 section 1.3.
-
 const rfc_key = "dGhlIHNhbXBsZSBub25jZQ=="
 
 const rfc_accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 
-/// SHA-1 of `challenge(rfc_key)`, written down so the base64 step is checked
-/// against known bytes.
 const rfc_digest = <<
   0xb3, 0x7a, 0x4f, 0x2c, 0xc0, 0x62, 0x4f, 0x16, 0x90, 0xf6, 0x46, 0x06, 0xcf,
   0x38, 0x59, 0x45, 0xb2, 0xbe, 0xc4, 0xea,
 >>
 
-/// The nonce the RFC's key is the base64 of.
 const rfc_nonce = <<
   0x74, 0x68, 0x65, 0x20, 0x73, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x20, 0x6e, 0x6f,
   0x6e, 0x63, 0x65,
@@ -30,13 +25,11 @@ fn ok_response() -> handshake.Response {
   ])
 }
 
-/// The RFC's key, as the only type `request` and `challenge` take.
 fn key() -> handshake.Key {
   let assert Ok(key) = handshake.key(rfc_nonce)
   key
 }
 
-/// The RFC's accept, as the only type `check` takes.
 fn accept() -> handshake.Accept {
   handshake.accept(rfc_digest)
 }
@@ -46,23 +39,15 @@ fn text(bytes: BitArray) -> String {
   text
 }
 
-/// Room for any head these tests build. Only `next` reads a head, so a bound
-/// is picked here rather than left to be forgotten.
 fn parse(bytes: BitArray) -> handshake.Next {
   handshake.next(handshake.feed(handshake.new(8192), bytes))
 }
 
-// Key and accept
-
-/// The key is base64 of the nonce, and the challenge is that key then the
-/// GUID. The key is opaque, so the challenge is where its text shows.
 pub fn challenge_is_the_base64_nonce_then_the_guid_test() {
   assert text(handshake.challenge(key()))
     == rfc_key <> "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 }
 
-/// RFC 6455 wants 16 bytes. A shorter nonce is a guessable key, and only `key`
-/// builds one, so the rule cannot be skipped by a caller in a hurry.
 pub fn key_refuses_a_nonce_that_is_not_16_bytes_test() {
   assert handshake.key(<<>>) == Error(0)
   assert handshake.key(<<0:size(120)>>) == Error(15)
@@ -71,14 +56,10 @@ pub fn key_refuses_a_nonce_that_is_not_16_bytes_test() {
   let assert Ok(_) = handshake.key(<<0:size(128)>>)
 }
 
-/// The RFC's worked example: the digest base64s to the accept the response in
-/// `ok_response` carries.
 pub fn accept_matches_the_rfc_example_test() {
   assert handshake.check(ok_response(), accept: handshake.accept(rfc_digest))
     == Ok(Nil)
 }
-
-// The request
 
 pub fn request_has_the_six_headers_the_handshake_needs_test() {
   let request =
@@ -102,7 +83,6 @@ pub fn request_has_the_six_headers_the_handshake_needs_test() {
     <> "\r\n"
 }
 
-/// 443 is the only default a wss client has, so it is the only one left off.
 pub fn request_names_a_port_that_is_not_443_test() {
   let request =
     handshake.request(
@@ -116,8 +96,6 @@ pub fn request_names_a_port_that_is_not_443_test() {
   assert string.contains(text(request), "host: localhost:8443\r\n")
 }
 
-/// Only `header` builds one, so a name the request cannot carry never reaches
-/// `request` at all.
 fn built(name: String, value: String) -> handshake.Header {
   let assert Ok(header) = handshake.header(name, value)
   header
@@ -158,9 +136,6 @@ pub fn header_refuses_a_name_the_handshake_owns_test() {
   })
 }
 
-/// The server splits a header line on its first colon, so a name carrying one
-/// would arrive as a header glyde owns, whatever the value says. Rejecting
-/// anything that is not an RFC 7230 token is what closes that door.
 pub fn header_refuses_a_name_that_is_not_a_token_test() {
   list.each(["host: gateway.discord.gg", "x b", "x\tb", "x\r\ny"], fn(name) {
     assert handshake.header(name, "value") == Error(handshake.NotAToken(name))
@@ -169,7 +144,6 @@ pub fn header_refuses_a_name_that_is_not_a_token_test() {
   assert handshake.header("   ", "nothing") == Error(handshake.NotAToken(""))
 }
 
-/// A newline in a value would end the request and start another one.
 pub fn header_refuses_a_value_that_could_split_the_request_test() {
   assert handshake.header("x-a", "one\r\nx-injected: yes")
     == Error(handshake.Splittable)
@@ -186,8 +160,6 @@ pub fn header_refuses_a_value_that_could_split_the_request_test() {
   assert !string.contains(text(request), "injected")
   assert string.contains(text(request), "x-fine: three\r\n")
 }
-
-// Parsing
 
 fn upgrade_bytes() -> BitArray {
   bit_array.from_string(
@@ -212,7 +184,6 @@ pub fn parse_reads_a_101_test() {
     )
 }
 
-/// A server may put its first frame in the same packet as the 101.
 pub fn parse_keeps_the_bytes_after_the_head_test() {
   let bytes = bit_array.append(upgrade_bytes(), <<0x81, 0x02, 0x68, 0x69>>)
 
@@ -220,7 +191,6 @@ pub fn parse_keeps_the_bytes_after_the_head_test() {
   assert rest == <<0x81, 0x02, 0x68, 0x69>>
 }
 
-/// The reader has no length to go on, so every prefix has to say Partial.
 pub fn parse_wants_more_until_the_blank_line_test() {
   let bytes = upgrade_bytes()
   let size = bit_array.byte_size(bytes)
@@ -251,7 +221,6 @@ pub fn parse_trims_and_lowercases_header_names_test() {
     )
 }
 
-/// A header value may hold a colon, so only the first one splits the line.
 pub fn parse_splits_a_header_on_its_first_colon_test() {
   let bytes = bit_array.from_string("HTTP/1.1 101 x\r\ndate: 10:30:00\r\n\r\n")
 
@@ -295,7 +264,6 @@ pub fn parse_rejects_a_head_that_is_not_text_test() {
     == handshake.Malformed(handshake.HeadNotText)
 }
 
-/// A head arrives over several reads, so the reader holds what it has.
 pub fn feed_puts_a_head_back_together_test() {
   let bytes = upgrade_bytes()
   let size = bit_array.byte_size(bytes)
@@ -310,8 +278,6 @@ pub fn feed_puts_a_head_back_together_test() {
   assert response.status == 101
 }
 
-/// A server that never sends the blank line would otherwise grow the buffer
-/// until the VM dies. The bound is the reader's, so no caller can forget it.
 pub fn next_refuses_a_head_that_never_ends_test() {
   let reader =
     handshake.feed(
@@ -324,8 +290,6 @@ pub fn next_refuses_a_head_that_never_ends_test() {
   assert handshake.next(reader) == handshake.TooLong(27)
 }
 
-/// The bound only refuses bytes that are not a head yet: one that has already
-/// ended is delivered whatever its size.
 pub fn next_reads_a_head_that_is_past_the_bound_but_finished_test() {
   let reader = handshake.feed(handshake.new(4), upgrade_bytes())
 
@@ -341,8 +305,6 @@ pub fn parse_error_to_string_names_the_line_test() {
     == "header line has no colon: nope"
 }
 
-// Checking
-
 pub fn check_accepts_the_rfc_example_test() {
   assert handshake.check(ok_response(), accept: accept()) == Ok(Nil)
 }
@@ -354,7 +316,6 @@ pub fn check_refuses_a_status_that_is_not_101_test() {
     == Error(handshake.NotSwitching(429))
 }
 
-/// A wrong accept means the peer never hashed our key.
 pub fn check_refuses_a_wrong_accept_test() {
   let response =
     handshake.Response(status: 101, headers: [
@@ -370,7 +331,6 @@ pub fn check_refuses_a_wrong_accept_test() {
     ))
 }
 
-/// Base64 is case sensitive, so folding case accepts a value nobody computed.
 pub fn check_compares_the_accept_case_sensitively_test() {
   let response =
     handshake.Response(status: 101, headers: [
@@ -407,7 +367,6 @@ pub fn check_reads_upgrade_case_insensitively_test() {
   assert handshake.check(response, accept: accept()) == Ok(Nil)
 }
 
-/// A server behind a proxy sends more than one connection token.
 pub fn check_finds_upgrade_among_several_connection_tokens_test() {
   let response =
     handshake.Response(..ok_response(), headers: [
@@ -431,8 +390,6 @@ pub fn check_refuses_a_connection_header_without_upgrade_test() {
     == Error(handshake.WrongHeader("connection", "keep-alive"))
 }
 
-/// glyde offers no extensions, so a server naming one has agreed to a framing
-/// we cannot read. RFC 6455 says fail.
 pub fn check_refuses_an_extension_we_never_offered_test() {
   let headers =
     list.append(ok_response().headers, [
@@ -456,7 +413,6 @@ pub fn check_refuses_a_subprotocol_we_never_offered_test() {
     == Error(handshake.UnwantedHeader("sec-websocket-protocol", "chat"))
 }
 
-/// An empty extensions header means the server agreed to none.
 pub fn check_allows_an_empty_extensions_header_test() {
   let headers =
     list.append(ok_response().headers, [#("sec-websocket-extensions", "")])
@@ -465,9 +421,6 @@ pub fn check_allows_an_empty_extensions_header_test() {
   assert handshake.check(response, accept: accept()) == Ok(Nil)
 }
 
-/// The empty one first, the real one second. Reading only the first copy would
-/// take the refusal for a server that agreed to nothing, and glyde would then
-/// read frames in a framing it cannot decode.
 pub fn check_refuses_an_extension_behind_an_empty_one_test() {
   let headers =
     list.append(ok_response().headers, [
@@ -495,8 +448,6 @@ pub fn check_refuses_a_subprotocol_behind_an_empty_one_test() {
     == Error(handshake.UnwantedHeader("sec-websocket-protocol", "chat"))
 }
 
-/// A response that answers the same question twice is refused rather than read
-/// as whichever copy came first, even when both copies say the same thing.
 pub fn check_refuses_a_header_it_needs_sent_twice_test() {
   list.each(["upgrade", "connection", "sec-websocket-accept"], fn(name) {
     let assert Ok(value) = list.key_find(ok_response().headers, name)
@@ -508,8 +459,6 @@ pub fn check_refuses_a_header_it_needs_sent_twice_test() {
   })
 }
 
-/// Two different accepts is the case that matters: one of them was computed by
-/// something that never saw our key.
 pub fn check_refuses_two_different_accepts_test() {
   let headers =
     list.append(ok_response().headers, [

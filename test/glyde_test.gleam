@@ -4,10 +4,12 @@ import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/static_supervisor as supervisor
+import gleam/string
 import gleeunit
 import glyde
 import glyde/embed
@@ -16,6 +18,7 @@ import glyde/gateway/command
 import glyde/id
 import glyde/intents
 import glyde/internal/timing
+import glyde/jobs
 import glyde/message
 import glyde/status
 import glyde/testing/frames
@@ -25,29 +28,21 @@ pub fn main() -> Nil {
   gleeunit.main()
 }
 
-/// One thing the bot did.
 type Step {
   Dialled(url: String)
-  /// Opcode only, never the frame: IDENTIFY holds the token.
   Wrote(op: Int)
-  /// A write the socket would not take.
   RefusedWrite(op: Int)
   Dropped
   Posted(path: String)
   Saw(what: String)
-  /// A dispatch glyde models that its own decoder would not take.
   Undecodable(name: String)
 }
 
-/// What the shard reported that a test waits on.
 type Signal {
   Done
   Halted
 }
 
-/// Wait for `n` handler processes to say they finished, then for the shard to
-/// halt. The shard fires `Halted` before the handlers it spawned are done, so
-/// both are counted.
 fn await(inbox: Subject(Signal), handlers n: Int) -> Nil {
   let assert Ok(_) = process.receive(inbox, 5000)
   case n {
@@ -65,24 +60,23 @@ fn signal_halt(inbox: Subject(Signal)) -> fn(glyde.Status) -> Nil {
   }
 }
 
-/// The whole tree with no real socket. Two messages, so two handler processes,
-/// each posting a reply.
 pub fn a_scripted_session_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
 
   let assert Ok(_) =
     glyde.new(
+      state: Nil,
       token: frames.token,
       intents: intents.new([intents.Guilds, intents.GuildMessages]),
     )
     |> glyde.with_transport(scripted(log, fn(_) { created() }))
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_ready(fn(_api, ready) {
+    |> glyde.on_ready(fn(_state, _api, ready) {
       did(log, Saw("ready as " <> id.to_string(ready.me.user.id)))
       process.send(inbox, Done)
     })
-    |> glyde.on_message(fn(api, msg) {
+    |> glyde.on_message(fn(_state, api, msg) {
       did(log, Saw("message " <> msg.content))
       let assert Ok(_) = message.reply(api, msg, message.text("pong!"))
       process.send(inbox, Done)
@@ -96,7 +90,6 @@ pub fn a_scripted_session_test() {
     steps,
     Dialled("wss://gateway.discord.gg/?v=10&encoding=json"),
   )
-  // Op 2 is IDENTIFY.
   assert list.contains(steps, Wrote(2))
   assert list.contains(steps, Saw("ready as 1000000000000000000"))
   assert list.contains(steps, Saw("message !ping"))
@@ -105,8 +98,6 @@ pub fn a_scripted_session_test() {
 
 const messages_path: String = "/api/v10/channels/1000000000000000002/messages"
 
-/// `reply` takes a whole `Draft`, so an embed built in the handler has to
-/// reach the wire along with the reference `reply` adds.
 pub fn a_reply_carries_its_embed_to_the_wire_test() {
   let log = booklet.new([])
   let bodies = booklet.new([])
@@ -115,12 +106,13 @@ pub fn a_reply_carries_its_embed_to_the_wire_test() {
 
   let assert Ok(_) =
     glyde.new(
+      state: Nil,
       token: frames.token,
       intents: intents.new([intents.GuildMessages]),
     )
     |> glyde.with_transport(recording(log, bodies))
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_message(fn(api, msg) {
+    |> glyde.on_message(fn(_state, api, msg) {
       let assert Ok(_) =
         message.reply(api, msg, message.text("hi") |> message.embed(card))
       process.send(inbox, Done)
@@ -136,13 +128,15 @@ pub fn a_reply_carries_its_embed_to_the_wire_test() {
     <> "\"fail_if_not_exists\":true}}"
 }
 
-/// `glyde.api` is the handlers' `Api`, usable from a process that is not one:
-/// a call made through it goes out paced by the same limiter.
 pub fn api_calls_from_outside_a_handler_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
   let bot =
-    glyde.new(token: frames.token, intents: intents.new([intents.Guilds]))
+    glyde.new(
+      state: Nil,
+      token: frames.token,
+      intents: intents.new([intents.Guilds]),
+    )
     |> glyde.with_transport(scripted(log, fn(_) { created() }))
     |> glyde.on_status(signal_halt(inbox))
 
@@ -154,14 +148,16 @@ pub fn api_calls_from_outside_a_handler_test() {
   assert list.contains(booklet.get(log), Posted(messages_path))
 }
 
-/// A gateway command from outside a handler goes out on the shard's socket,
-/// and a call to a bot that is not running says so rather than raising.
 pub fn commands_from_outside_a_handler_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
   let sent = booklet.new(False)
   let bot =
-    glyde.new(token: frames.token, intents: intents.new([intents.Guilds]))
+    glyde.new(
+      state: Nil,
+      token: frames.token,
+      intents: intents.new([intents.Guilds]),
+    )
     |> glyde.with_transport(
       transport.Transport(..scripted(log, fn(_) { created() }), open: fn(url) {
         did(log, Dialled(url))
@@ -175,7 +171,7 @@ pub fn commands_from_outside_a_handler_test() {
       }),
     )
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_ready(fn(_api, _ready) { process.send(inbox, Done) })
+    |> glyde.on_ready(fn(_state, _api, _ready) { process.send(inbox, Done) })
   let join =
     command.UpdateVoiceState(
       guild: id.from_string("1000000000000000005"),
@@ -187,7 +183,6 @@ pub fn commands_from_outside_a_handler_test() {
   assert glyde.command(bot, join) == Error(glyde.NotRunning)
 
   let assert Ok(_) = glyde.start(bot)
-  // READY, then the write of op 4, then the halt that follows it.
   await(inbox, handlers: 0)
   assert glyde.command(bot, join) == Ok(Nil)
   await(inbox, handlers: 1)
@@ -195,8 +190,6 @@ pub fn commands_from_outside_a_handler_test() {
   assert list.contains(booklet.get(log), Wrote(4))
 }
 
-/// `socket`, except that once its script runs out it stays silent until op 4
-/// has gone out, and only then ends the run.
 fn quiet(
   log: Booklet(List(Step)),
   sent: Booklet(Bool),
@@ -232,9 +225,6 @@ fn channel() -> id.ChannelId {
   id.from_string("1000000000000000002")
 }
 
-/// The typed handlers see only their own dispatch: a delete reaches
-/// `on_message_delete` and a reaction `on_reaction_add`, and neither reaches
-/// `on_message`.
 pub fn typed_handlers_get_their_own_dispatch_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
@@ -268,7 +258,11 @@ pub fn typed_handlers_get_their_own_dispatch_test() {
   ]
 
   let assert Ok(_) =
-    glyde.new(token: frames.token, intents: intents.new([intents.Guilds]))
+    glyde.new(
+      state: Nil,
+      token: frames.token,
+      intents: intents.new([intents.Guilds]),
+    )
     |> glyde.with_transport(
       transport.Transport(..scripted(log, fn(_) { created() }), open: fn(url) {
         did(log, Dialled(url))
@@ -276,19 +270,18 @@ pub fn typed_handlers_get_their_own_dispatch_test() {
       }),
     )
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_message(fn(_api, msg) {
+    |> glyde.on_message(fn(_state, _api, msg) {
       did(log, Saw("message " <> msg.content))
     })
-    |> glyde.on_message_delete(fn(_api, message_id, _channel, _guild) {
+    |> glyde.on_message_delete(fn(_state, _api, message_id, _channel, _guild) {
       did(log, Saw("deleted " <> id.to_string(message_id)))
     })
-    |> glyde.on_reaction_add(fn(_api, added) {
+    |> glyde.on_reaction_add(fn(_state, _api, added) {
       did(log, Saw("reacted " <> id.to_string(added.message_id)))
     })
-    |> glyde.on_event(fn(_api, _event) { process.send(inbox, Done) })
+    |> glyde.on_event(fn(_state, _api, _event) { process.send(inbox, Done) })
     |> glyde.start
 
-  // READY, the delete and the reaction, then the halt.
   await(inbox, handlers: 3)
 
   let steps = booklet.get(log)
@@ -302,9 +295,6 @@ pub fn typed_handlers_get_their_own_dispatch_test() {
   })
 }
 
-/// What a voice stack needs from the main gateway to connect: the bot's
-/// session from its VOICE_STATE_UPDATE, and the server from
-/// VOICE_SERVER_UPDATE.
 pub fn voice_handlers_get_their_own_dispatch_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
@@ -340,6 +330,7 @@ pub fn voice_handlers_get_their_own_dispatch_test() {
 
   let assert Ok(_) =
     glyde.new(
+      state: Nil,
       token: frames.token,
       intents: intents.new([intents.Guilds, intents.GuildVoiceStates]),
     )
@@ -350,14 +341,14 @@ pub fn voice_handlers_get_their_own_dispatch_test() {
       }),
     )
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_voice_state_update(fn(_api, state) {
-      did(log, Saw("state " <> state.session_id))
+    |> glyde.on_voice_state_update(fn(_state, _api, voice) {
+      did(log, Saw("state " <> voice.session_id))
     })
-    |> glyde.on_voice_server_update(fn(_api, token, guild, endpoint) {
+    |> glyde.on_voice_server_update(fn(_state, _api, token, guild, endpoint) {
       let endpoint = option.unwrap(endpoint, "gone")
       did(log, Saw(token <> " " <> id.to_string(guild) <> " " <> endpoint))
     })
-    |> glyde.on_event(fn(_api, _event) { process.send(inbox, Done) })
+    |> glyde.on_event(fn(_state, _api, _event) { process.send(inbox, Done) })
     |> glyde.start
 
   await(inbox, handlers: 3)
@@ -370,8 +361,6 @@ pub fn voice_handlers_get_their_own_dispatch_test() {
   )
 }
 
-/// A 429 is the limiter's to deal with, not the handler's: `call` waits it out
-/// and sends again, and the handler only hears the answer that stuck.
 pub fn a_429_is_waited_out_and_retried_test() {
   let log = booklet.new([])
   let tries = booklet.new(0)
@@ -379,6 +368,7 @@ pub fn a_429_is_waited_out_and_retried_test() {
 
   let assert Ok(_) =
     glyde.new(
+      state: Nil,
       token: frames.token,
       intents: intents.new([intents.GuildMessages]),
     )
@@ -391,7 +381,7 @@ pub fn a_429_is_waited_out_and_retried_test() {
       }),
     )
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_message(fn(api, msg) {
+    |> glyde.on_message(fn(_state, api, msg) {
       let assert Ok(posted) =
         message.send(api, msg.channel_id, message.text("pong!"))
       did(log, Saw("posted " <> id.to_string(posted.id)))
@@ -402,19 +392,17 @@ pub fn a_429_is_waited_out_and_retried_test() {
   await(inbox, handlers: 2)
 
   let steps = booklet.get(log)
-  // Two messages, first attempt 429 then a retry.
   assert list.count(steps, fn(s) { s == Posted(messages_path) }) >= 3
   assert list.contains(steps, Saw("posted 1000000000000000004"))
 }
 
-/// A modelled event whose payload no longer fits is the schema-drift signal.
-/// The listeners still get `Raw`, and `on_status` hears `Undecodable`.
 pub fn schema_drift_reaches_the_status_handler_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
 
   let assert Ok(_) =
     glyde.new(
+      state: Nil,
       token: frames.token,
       intents: intents.new([intents.GuildMessages]),
     )
@@ -429,7 +417,7 @@ pub fn schema_drift_reaches_the_status_handler_test() {
         _ -> Nil
       }
     })
-    |> glyde.on_event(fn(_api, seen) {
+    |> glyde.on_event(fn(_state, _api, seen) {
       case seen {
         event.Raw(name:, data: _) -> did(log, Saw("raw " <> name))
         _ -> Nil
@@ -438,7 +426,6 @@ pub fn schema_drift_reaches_the_status_handler_test() {
     })
     |> glyde.start
 
-  // READY plus one drifted MESSAGE_CREATE.
   await(inbox, handlers: 2)
 
   let steps = booklet.get(log)
@@ -446,14 +433,16 @@ pub fn schema_drift_reaches_the_status_handler_test() {
   assert list.contains(steps, Saw("raw MESSAGE_CREATE"))
 }
 
-/// A write that comes back `False` is a socket that has gone. The shard turns
-/// that into a close and redials, without the read side ever reporting.
 pub fn a_refused_write_becomes_a_close_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
 
   let assert Ok(_) =
-    glyde.new(token: frames.token, intents: intents.new([intents.Guilds]))
+    glyde.new(
+      state: Nil,
+      token: frames.token,
+      intents: intents.new([intents.Guilds]),
+    )
     |> glyde.with_transport(refusing(log))
     |> glyde.on_status(signal_halt(inbox))
     |> glyde.start
@@ -470,54 +459,213 @@ pub fn a_refused_write_becomes_a_close_test() {
     ]
 }
 
-/// A handler that crashes is a temporary child: the shard keeps reading and
-/// the next event still gets its own process.
-pub fn a_crashing_handler_does_not_take_the_shard_test() {
+pub fn handlers_share_state_and_run_in_order_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
 
   let assert Ok(_) =
     glyde.new(
+      state: [],
       token: frames.token,
       intents: intents.new([intents.GuildMessages]),
     )
     |> glyde.with_transport(scripted(log, fn(_) { created() }))
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_message(fn(_api, msg) {
+    |> glyde.on_ready(fn(seen, _api, _ready) { ["ready", ..seen] })
+    |> glyde.on_message(fn(seen, _api, msg) { [id.to_string(msg.id), ..seen] })
+    |> glyde.on_message(fn(seen, _api, _msg) {
+      did(log, Saw(string.join(list.reverse(seen), " ")))
+      process.send(inbox, Done)
+      ["second", ..seen]
+    })
+    |> glyde.start
+
+  await(inbox, handlers: 2)
+  assert list.contains(
+    booklet.get(log),
+    Saw("ready 1000000000000000001 second 1000000000000000005"),
+  )
+}
+
+pub fn a_slow_handler_does_not_hold_up_the_shard_test() {
+  let log = booklet.new([])
+  let halted = booklet.new(False)
+  let inbox = process.new_subject()
+
+  let assert Ok(_) =
+    glyde.new(
+      state: Nil,
+      token: frames.token,
+      intents: intents.new([intents.GuildMessages]),
+    )
+    |> glyde.with_transport(scripted(log, fn(_) { created() }))
+    |> glyde.on_status(fn(it) {
+      case it {
+        status.Halted(_) -> booklet.set(halted, True)
+        _ -> Nil
+      }
+    })
+    |> glyde.on_message(fn(_state, _api, _msg) {
+      wait_until(fn() { booklet.get(halted) })
+      process.send(inbox, Done)
+    })
+    |> glyde.start
+
+  await(inbox, handlers: 1)
+}
+
+pub fn crashing_handlers_restart_with_the_first_state_test() {
+  let log = booklet.new([])
+  let handler = booklet.new(None)
+  let inbox = process.new_subject()
+  let message = fn(seq, id) {
+    transport.TextMessage(frames.dispatch("MESSAGE_CREATE", seq, ping(id)))
+  }
+  let after_crash = fn(event) {
+    fn() {
+      case booklet.get(handler) {
+        None -> Error(Nil)
+        Some(#(pid, crash)) -> {
+          booklet.set(handler, None)
+          let monitor = process.monitor(pid)
+          process.send(crash, Nil)
+          let assert Ok(_) =
+            process.new_selector()
+            |> process.select_specific_monitor(monitor, fn(down) { down })
+            |> process.selector_receive(1000)
+          Ok([event])
+        }
+      }
+    }
+  }
+  let turns = [
+    fn() { Ok([transport.Opened]) },
+    fn() { Ok([transport.TextMessage(frames.hello(41_250))]) },
+    fn() {
+      Ok([
+        transport.TextMessage(frames.ready(1, "crashy", "gateway.discord.gg")),
+      ])
+    },
+    fn() { Ok([message(2, "1")]) },
+    after_crash(message(3, "1")),
+    after_crash(message(4, "1")),
+    after_crash(message(5, "1")),
+    after_crash(message(6, "5")),
+    fn() { Ok([fatal()]) },
+  ]
+
+  let assert Ok(_) =
+    glyde.new(
+      state: 0,
+      token: frames.token,
+      intents: intents.new([intents.GuildMessages]),
+    )
+    |> glyde.with_transport(
+      transport.Transport(..scripted(log, fn(_) { created() }), open: fn(url) {
+        did(log, Dialled(url))
+        stepped(log, turns)
+      }),
+    )
+    |> glyde.on_status(signal_halt(inbox))
+    |> glyde.on_event(fn(count, _api, _event) { count + 1 })
+    |> glyde.on_message(fn(count, _api, msg) {
       case msg.id == first_id() {
-        True -> panic as "first handler crashes"
+        True -> {
+          let crash = process.new_subject()
+          booklet.set(handler, Some(#(process.self(), crash)))
+          let assert Ok(Nil) = process.receive(crash, 1000)
+          panic as "handler crashes"
+        }
         False -> {
-          did(log, Saw("second ran"))
+          did(log, Saw("count " <> int.to_string(count)))
           process.send(inbox, Done)
+          count
         }
       }
     })
     |> glyde.start
 
   await(inbox, handlers: 1)
-  assert list.contains(booklet.get(log), Saw("second ran"))
+  let steps = booklet.get(log)
+  assert list.contains(steps, Saw("count 1"))
+  assert list.count(steps, fn(step) {
+      case step {
+        Dialled(_) -> True
+        _ -> False
+      }
+    })
+    == 1
 }
 
-/// The same scripted session, run as a child of someone else's tree — which
-/// is how anything with more than a bot in it will start glyde.
-///
-/// The names it registers under come off the bot value rather than out of the
-/// start, so the child specification can be restarted for as long as the VM
-/// lives. A tree that minted its own would burn three uncollectable atoms on
-/// every restart instead.
+fn wait_until(ready: fn() -> Bool) -> Nil {
+  case ready() {
+    True -> Nil
+    False -> {
+      process.sleep(1)
+      wait_until(ready)
+    }
+  }
+}
+
+fn stepped(
+  log: Booklet(List(Step)),
+  turns: List(fn() -> Result(List(transport.Event), Nil)),
+) -> transport.Socket {
+  transport.Socket(..socket(log, []), turn: fn(_) {
+    case turns {
+      [] -> #(stepped(log, []), [fatal()])
+      [next, ..rest] ->
+        case next() {
+          Ok(events) -> #(stepped(log, rest), events)
+          Error(Nil) -> {
+            process.sleep(1)
+            #(stepped(log, turns), [])
+          }
+        }
+    }
+  })
+}
+
+pub fn a_handler_can_reply_from_a_job_test() {
+  let log = booklet.new([])
+  let inbox = process.new_subject()
+
+  let assert Ok(_) =
+    glyde.new(
+      state: Nil,
+      token: frames.token,
+      intents: intents.new([intents.GuildMessages]),
+    )
+    |> glyde.with_transport(scripted(log, fn(_) { created() }))
+    |> glyde.on_message(fn(_state, api, msg) {
+      let handler = process.self()
+      jobs.run(api, fn() {
+        assert process.self() != handler
+        let assert Ok(_) = message.reply(api, msg, message.text("pong!"))
+        process.send(inbox, Done)
+      })
+      Nil
+    })
+    |> glyde.start
+
+  await(inbox, handlers: 1)
+  assert list.count(booklet.get(log), fn(s) { s == Posted(messages_path) }) == 2
+}
+
 pub fn a_supervised_session_test() {
   let log = booklet.new([])
   let inbox = process.new_subject()
 
   let bot =
     glyde.new(
+      state: Nil,
       token: frames.token,
       intents: intents.new([intents.Guilds, intents.GuildMessages]),
     )
     |> glyde.with_transport(scripted(log, fn(_) { created() }))
     |> glyde.on_status(signal_halt(inbox))
-    |> glyde.on_ready(fn(_api, _ready) { process.send(inbox, Done) })
-    |> glyde.on_message(fn(_api, msg) {
+    |> glyde.on_ready(fn(_state, _api, _ready) { process.send(inbox, Done) })
+    |> glyde.on_message(fn(_state, _api, msg) {
       did(log, Saw("supervised saw " <> msg.content))
       process.send(inbox, Done)
     })
@@ -540,7 +688,6 @@ fn bump(counter: Booklet(Int)) -> Int {
   booklet.get(counter)
 }
 
-/// 4004, which glyde reads as fatal, so the shard stops instead of redialling.
 fn fatal() -> transport.Event {
   transport.Closed(4004, "Authentication failed", None)
 }
@@ -551,7 +698,6 @@ fn created() -> Response(BitArray) {
   >>)
 }
 
-/// Discord's 429, header and body both.
 fn too_fast(seconds: Int) -> Response(BitArray) {
   let s = case seconds {
     0 -> "0"
@@ -567,8 +713,6 @@ fn too_fast(seconds: Int) -> Response(BitArray) {
   >>)
 }
 
-/// Real clock, scripted socket. The limiter actor schedules with real time, so
-/// a fake clock here would leave it waiting on a Tick that never lines up.
 fn scripted(
   log: Booklet(List(Step)),
   answer: fn(Request(BitArray)) -> Response(BitArray),
@@ -583,13 +727,10 @@ fn scripted(
       Ok(answer(built))
     },
     now: timing.now,
-    // Never reached: the script always ends in a fatal close, so the shard
-    // stops before it would wait for a redial.
     idle: fn(_) { Nil },
   )
 }
 
-/// `scripted`, keeping every request body as text.
 fn recording(
   log: Booklet(List(Step)),
   bodies: Booklet(List(String)),
@@ -649,7 +790,6 @@ fn socket(
   )
 }
 
-/// A MESSAGE_CREATE with no `id` and no `author`.
 fn drifted(log: Booklet(List(Step))) -> transport.Transport {
   transport.Transport(
     open: fn(url) {
@@ -680,9 +820,6 @@ fn drifted(log: Booklet(List(Step))) -> transport.Transport {
   )
 }
 
-/// Two dials: one that refuses the write, then one that ends the run. This bot
-/// makes no REST call, so a scripted clock is fine and the redial gap costs
-/// nothing.
 fn refusing(log: Booklet(List(Step))) -> transport.Transport {
   let clock = booklet.new(0)
   let dials = booklet.new(0)

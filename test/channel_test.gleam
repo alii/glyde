@@ -13,8 +13,6 @@ fn parse(text: String) -> Result(channel.Channel, json.DecodeError) {
   json.parse(text, channel.decoder())
 }
 
-/// Every documented value, one that is not, and the four withdrawn ones cached
-/// data can still carry.
 pub fn channel_type_round_trips_every_value_test() {
   let known = [
     #(0, channel.GuildText),
@@ -38,7 +36,6 @@ pub fn channel_type_round_trips_every_value_test() {
   })
 }
 
-/// 6 to 9 are withdrawn and 99 is whatever Discord ships next: all `None`.
 pub fn unmodelled_channel_types_are_none_test() {
   list.each([6, 7, 8, 9, 17, 99], fn(wire) {
     assert channel.channel_type_from_int(wire) == None
@@ -50,7 +47,6 @@ pub fn channel_type_encodes_as_its_number_test() {
     == "15"
 }
 
-/// An interaction's partial channel guarantees only these two keys.
 pub fn decodes_a_channel_with_only_id_and_type_test() {
   let assert Ok(found) = parse("{\"id\":\"41771983423143937\",\"type\":11}")
   assert id.to_string(found.id) == "41771983423143937"
@@ -69,8 +65,6 @@ pub fn decodes_a_thread_delete_payload_test() {
   assert found.name == None
 }
 
-/// A `type` this build has no name for is a glyde bug, so it fails the decode
-/// rather than making every caller unwrap.
 pub fn an_unmodelled_type_fails_the_decode_test() {
   let assert Error(_) = parse("{\"id\":\"1\",\"type\":99,\"name\":\"lobby\"}")
 }
@@ -93,7 +87,6 @@ pub fn decodes_a_full_guild_text_channel_test() {
   assert found.last_pin_timestamp == Some("2021-01-01T00:00:00+00:00")
 }
 
-/// Discord nulls these on partial objects rather than omitting them.
 pub fn nullable_fields_decode_as_none_test() {
   let assert Ok(nulled) =
     parse(
@@ -109,7 +102,6 @@ pub fn nullable_fields_decode_as_none_test() {
   assert nulled.icon == absent.icon
 }
 
-/// Discord writes the same integer field as `2` and as `2.0`.
 pub fn whole_numbers_written_as_floats_decode_test() {
   let assert Ok(found) =
     parse(
@@ -133,9 +125,7 @@ pub fn decodes_a_voice_channel_test() {
     )
   assert found.type_ == channel.GuildVoice
   assert found.bitrate == Some(64_000)
-  // 0 is Discord's "no limit", not "nobody may join".
   assert found.user_limit == Some(0)
-  // Null means Discord picks the region, so it reads the same as absent.
   assert found.rtc_region == None
   assert found.video_quality_mode == Some(channel.FullQuality)
 }
@@ -169,7 +159,6 @@ pub fn decodes_a_thread_with_its_metadata_test() {
   assert found.member_count == Some(5)
 }
 
-/// The `member` inside a channel has no `id` and no `user_id`.
 pub fn decodes_the_reduced_thread_member_on_a_channel_test() {
   let assert Ok(found) =
     parse(
@@ -183,7 +172,6 @@ pub fn decodes_the_reduced_thread_member_on_a_channel_test() {
   assert membership.member == None
 }
 
-/// The standalone object has both ids; `with_member=true` adds the member.
 pub fn decodes_a_standalone_thread_member_test() {
   let assert Ok(membership) =
     json.parse(
@@ -197,7 +185,6 @@ pub fn decodes_a_standalone_thread_member_test() {
   assert account.username == "nelly"
 }
 
-/// The durations are minute values, not indexes: an index sends 3 for 10080.
 pub fn auto_archive_duration_is_a_minute_value_test() {
   let known = [
     #(60, channel.OneHour),
@@ -210,14 +197,11 @@ pub fn auto_archive_duration_is_a_minute_value_test() {
     assert channel.auto_archive_duration_from_int(minutes) == Some(variant)
     assert channel.auto_archive_duration_to_int(variant) == minutes
   })
-  // An ordinal would decode to the named variants. It must not.
   list.each([0, 1, 2, 3], fn(ordinal) {
     assert channel.auto_archive_duration_from_int(ordinal) == None
   })
 }
 
-/// Discord always sends `auto_archive_duration` on thread metadata, so an
-/// unmodelled value is a glyde bug.
 pub fn thread_metadata_rejects_unmodelled_duration_test() {
   let assert Error(_) =
     json.parse(
@@ -238,14 +222,11 @@ pub fn decodes_permission_overwrites_test() {
     )
   let assert Some([role_rule, member_rule]) = found.permission_overwrites
   assert role_rule.type_ == channel.RoleOverwrite
-  // An overwrite's allow and deny are not resolved sets, so `contains` is
-  // the question, not `allows`.
   assert permissions.contains(role_rule.allow, permissions.ViewChannel) == True
   assert permissions.contains(role_rule.deny, permissions.SendMessages) == True
   assert member_rule.type_ == channel.MemberOverwrite
 }
 
-/// The overwrite `id` is a role id or a user id, and only `type_` says which.
 pub fn overwrite_accessors_answer_for_one_type_only_test() {
   let role_rule =
     channel.PermissionOverwrite(
@@ -263,8 +244,6 @@ pub fn overwrite_accessors_answer_for_one_type_only_test() {
     == channel.MemberTarget(id.from_string("1"))
 }
 
-/// One overwrite whose type this build has no name for is dropped, and the
-/// known one beside it survives.
 pub fn an_unmodelled_overwrite_type_is_filtered_test() {
   let assert Ok(found) =
     parse(
@@ -280,8 +259,6 @@ pub fn overwrite_round_trips_through_json_test() {
     "{\"id\":\"41771983423143936\",\"type\":0,\"allow\":\"1024\",\"deny\":\"2048\"}"
   let assert Ok(Some(overwrite)) =
     json.parse(text, channel.permission_overwrite_decoder())
-  // The send path, not a bespoke encoder: what Discord sent must go back out
-  // through the same shape a caller edits and resends.
   let body = channel.overwrite_from(overwrite)
   assert json.to_string(channel.overwrite_body_to_json(body)) == text
 }
@@ -296,12 +273,9 @@ pub fn video_quality_mode_round_trips_test() {
   assert channel.video_quality_mode_from_int(1) == Some(channel.AutoQuality)
   assert channel.video_quality_mode_from_int(2) == Some(channel.FullQuality)
   assert channel.video_quality_mode_from_int(3) == None
-  // 0 is not a mode Discord defines, so it must not fold into Auto.
   assert channel.video_quality_mode_from_int(0) == None
 }
 
-/// `app_permissions` belongs to the interaction, not to a channel inside it,
-/// so the channel only ever carries the invoking user's `permissions`.
 pub fn interaction_resolved_permissions_decode_test() {
   let assert Ok(found) =
     parse(
@@ -325,8 +299,6 @@ pub fn channel_flags_test() {
     == True
 }
 
-/// An interaction's partial channel carries no `flags`, and that is not the
-/// same as every flag off: echoing a 0 back on an edit clears the lot.
 pub fn absent_flags_stay_unknown_test() {
   let assert Ok(found) = parse("{\"id\":\"1\",\"type\":0}")
   assert found.flags == None
@@ -346,16 +318,13 @@ pub fn channel_flags_are_buildable_test() {
 
   let dropped = channel.without_flag(both, channel.Pinned)
   assert flags.to_int(dropped) == 16
-  // Removing a flag that was never set leaves the bits alone.
   assert channel.without_flag(dropped, channel.Pinned) == dropped
 
   let added = channel.with_flag(dropped, channel.IsSpoilerChannel)
   assert flags.to_int(added) == 2_097_168
-  // Setting a flag twice is not the same as toggling it off.
   assert channel.with_flag(added, channel.IsSpoilerChannel) == added
 }
 
-/// Discord asks for every previously set bit to be sent back on an edit.
 pub fn unknown_flag_bits_survive_a_round_trip_test() {
   let flags = flags.from_int(2 + 1_073_741_824)
   assert channel.has_flag(flags, channel.Pinned) == True
@@ -387,7 +356,6 @@ pub fn predicates_test() {
   })
 }
 
-/// Forum and media channels hold posts, and sending a message to one is a 400.
 pub fn forum_and_media_are_not_textable_test() {
   let assert Ok(forum) = parse("{\"id\":\"1\",\"type\":15}")
   let assert Ok(media) = parse("{\"id\":\"1\",\"type\":16}")
@@ -397,8 +365,6 @@ pub fn forum_and_media_are_not_textable_test() {
   assert channel.is_thread_only(media.type_) == True
 }
 
-/// The archived listings page, so `has_more` answers whether to ask again.
-/// Discord omits the key on the last page, which is the same as false.
 pub fn thread_list_decodes_has_more_test() {
   let assert Ok(archived) =
     json.parse(
@@ -414,8 +380,6 @@ pub fn thread_list_decodes_has_more_test() {
   assert last.has_more == False
 }
 
-/// `GET /guilds/{id}/threads/active` is the whole list, so its answer has no
-/// `has_more` field to read as "there is more".
 pub fn active_threads_have_no_page_test() {
   let assert Ok(active) =
     json.parse(
@@ -426,7 +390,6 @@ pub fn active_threads_have_no_page_test() {
   assert active.members == []
 }
 
-/// Discord sends `"threads": null` on some empty listings.
 pub fn thread_list_tolerates_nulls_test() {
   let assert Ok(empty) =
     json.parse(
@@ -440,13 +403,10 @@ pub fn thread_list_tolerates_nulls_test() {
 
 pub fn a_channel_without_an_id_or_type_fails_test() {
   let assert Error(_) = parse("{\"type\":0}")
-  // `type` is required too.
   let assert Error(_) = parse("{\"id\":\"1\"}")
-  // Discord sends snowflakes as strings, and a JSON number is not one.
   let assert Error(_) = parse("{\"id\":41771983423143937,\"type\":0}")
 }
 
-/// What these tests pin is the JSON document the body carries.
 fn payload_json(sent: body.Body) -> String {
   let assert body.Form(payload:, files: _) = sent
   json.to_string(json.object(payload))
@@ -464,8 +424,6 @@ fn thread_edited(value: channel.EditThread) -> String {
   payload_json(channel.edit_thread_body(value))
 }
 
-/// Discord reads the subject from `type` alone, so a mismatch grants
-/// permissions to the wrong subject rather than failing.
 pub fn an_overwrite_names_its_own_type_test() {
   assert json.to_string(
       channel.overwrite_body_to_json(
@@ -482,7 +440,6 @@ pub fn an_overwrite_names_its_own_type_test() {
     == "{\"id\":\"2\",\"type\":1,\"allow\":\"0\",\"deny\":\"0\"}"
 }
 
-/// Discord sends and takes permission bitfields as decimal strings.
 pub fn overwrite_permissions_go_out_as_strings_test() {
   let body =
     channel.role_overwrite(id.from_string("1"))
@@ -493,8 +450,6 @@ pub fn overwrite_permissions_go_out_as_strings_test() {
     == "{\"id\":\"1\",\"type\":0,\"allow\":\"2048\",\"deny\":\"1024\"}"
 }
 
-/// A missing bitfield reads as "0", so both are always written and the
-/// default is the same value Discord would have used.
 pub fn an_untouched_overwrite_grants_and_denies_nothing_test() {
   assert json.to_string(
       channel.overwrite_body_to_json(
@@ -524,7 +479,6 @@ pub fn a_create_writes_only_what_was_set_test() {
     <> "\"parent_id\":\"5\",\"nsfw\":false}"
 }
 
-/// The seven kinds `POST /guilds/{g}/channels` takes, and their wire numbers.
 pub fn every_creatable_type_keeps_discords_number_test() {
   let cases = [
     #(channel.TextChannel, 0),
@@ -558,7 +512,6 @@ pub fn a_create_carries_its_overwrites_test() {
     <> "[{\"id\":\"1\",\"type\":0,\"allow\":\"0\",\"deny\":\"0\"}]}"
 }
 
-/// The wire values are the minute counts themselves; an index earns a 400.
 pub fn auto_archive_durations_are_minute_counts_test() {
   let cases = [
     #(channel.OneHour, 60),
@@ -624,8 +577,6 @@ pub fn settable_flags_keep_discords_bits_test() {
   })
 }
 
-/// Touching either bit sends the whole bitfield, so a `False` turns the other
-/// bit off too.
 pub fn a_flag_edit_replaces_the_whole_bitfield_test() {
   let base = channel.edit_guild_channel()
 
@@ -654,7 +605,6 @@ pub fn an_empty_thread_edit_says_nothing_test() {
   assert thread_edited(channel.new_edit_thread()) == "{}"
 }
 
-/// The only conversion Discord does, and only in a guild with NEWS.
 pub fn a_channel_converts_between_text_and_announcement_test() {
   let base = channel.edit_guild_channel()
 
@@ -667,8 +617,6 @@ pub fn a_channel_converts_between_text_and_announcement_test() {
     == "{\"type\":5}"
 }
 
-/// `Null` moves the channel to the top level, `Absent` leaves it in its
-/// category.
 pub fn parent_id_keeps_absent_and_null_apart_test() {
   let base = channel.edit_guild_channel()
 
@@ -685,8 +633,6 @@ pub fn parent_id_keeps_absent_and_null_apart_test() {
   })
 }
 
-/// `Null` and `Present([])` both wipe every overwrite; omitting the key keeps
-/// them.
 pub fn overwrites_can_be_wiped_or_replaced_test() {
   let base = channel.edit_guild_channel()
 
@@ -732,8 +678,6 @@ pub fn a_thread_edit_writes_only_thread_fields_test() {
     <> "\"rate_limit_per_user\":null}"
 }
 
-/// A PUT replaces the whole overwrite, and the path takes the id the body
-/// leaves out, so both come from one value.
 pub fn editing_permissions_reuses_the_overwrite_test() {
   let body =
     channel.member_overwrite(id.from_string("42"))
@@ -746,8 +690,6 @@ pub fn editing_permissions_reuses_the_overwrite_test() {
   assert channel.overwrite_id(body) == id.from_string("42")
 }
 
-/// The array replaces the whole set, so the normal edit reads the channel,
-/// changes one entry and sends the rest back as they arrived.
 pub fn a_decoded_overwrite_goes_back_out_unchanged_test() {
   let read =
     channel.PermissionOverwrite(
@@ -772,8 +714,6 @@ pub fn a_decoded_overwrite_goes_back_out_unchanged_test() {
     == "{\"id\":\"42\",\"type\":0,\"allow\":\"1024\",\"deny\":\"2048\"}"
 }
 
-/// Discord meters name and topic edits at two per ten minutes and says so in
-/// no header, so `api/channel.edit_channel` asks and the payload answers.
 pub fn an_edit_knows_whether_it_touches_name_or_topic_test() {
   let base = channel.edit_guild_channel()
 
@@ -789,7 +729,6 @@ pub fn an_edit_knows_whether_it_touches_name_or_topic_test() {
     channel.EditGuildChannel(..base, topic: Present("ops")),
   )
 
-  // Clearing the topic is still a topic edit.
   assert channel.edits_name_or_topic(
     channel.EditGuildChannel(..base, topic: Null),
   )
@@ -813,8 +752,6 @@ pub fn a_thread_from_a_message_needs_only_a_name_test() {
     == "{\"name\":\"spin-off\"}"
 }
 
-/// The type is an argument, not an option: Discord's default for an omitted
-/// `type` is a private thread today and it has said that will change.
 pub fn a_standalone_thread_states_its_type_test() {
   let body =
     channel.CreateThread(
@@ -849,8 +786,6 @@ pub fn an_announcement_thread_test() {
     == "{\"name\":\"coverage\",\"type\":10}"
 }
 
-/// The two `PATCH /channels/{id}` bodies share a URL and nothing else, so
-/// neither encoder can be handed the other's fields.
 pub fn the_two_edits_stay_apart_test() {
   let guild =
     channel.EditGuildChannel(
@@ -862,4 +797,14 @@ pub fn the_two_edits_stay_apart_test() {
 
   assert edited(guild) == "{\"topic\":\"ops\"}"
   assert thread_edited(thread) == "{\"archived\":false}"
+}
+
+pub fn a_hidden_channel_is_flagged_test() {
+  let assert Ok(hidden) =
+    json.parse(
+      "{\"id\":\"1\",\"type\":0,\"name\":\"___hidden___\",\"flags\":131072,\"application_id\":null}",
+      channel.decoder(),
+    )
+  let assert Some(flags) = hidden.flags
+  assert channel.has_flag(flags, channel.ChannelObfuscated)
 }

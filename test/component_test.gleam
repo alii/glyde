@@ -3,6 +3,7 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import glyde/attachment
 import glyde/channel
 import glyde/component.{
   ActionButton, ActionRow, Button, ChannelSelect, DangerButton, Icon, LinkButton,
@@ -36,8 +37,6 @@ fn encode(value: component.Component) -> String {
   json.to_string(component.to_json(value))
 }
 
-/// A button and a select menu are what a row holds, never a top-level entry,
-/// so they parse through their own decoder.
 fn parse_child(text: String) -> Result(component.RowChild, json.DecodeError) {
   json.parse(
     text,
@@ -79,8 +78,6 @@ pub fn link_button_decodes_test() {
     )
 }
 
-/// Discord fills the label in from the SKU, so a premium button has nowhere
-/// to put one.
 pub fn premium_button_decodes_test() {
   let assert Ok(value) =
     parse_child("{\"type\":2,\"style\":6,\"sku_id\":\"1234567890\"}")
@@ -92,10 +89,6 @@ pub fn premium_button_decodes_test() {
     )
 }
 
-/// Style 5 with no url is a contradiction, and the message is usually someone
-/// else's, so it is dropped rather than failed. It cannot degrade to an
-/// action button: a link style with a `custom_id`, or an action button
-/// without one, is a 400 on the way back out.
 pub fn malformed_button_is_dropped_from_its_row_test() {
   let dropped = fn(text) {
     json.parse(text, component.row_child_decoder()) == Ok(None)
@@ -104,13 +97,10 @@ pub fn malformed_button_is_dropped_from_its_row_test() {
   assert dropped("{\"type\":2,\"style\":5,\"custom_id\":\"x\"}")
   assert dropped("{\"type\":2,\"style\":6}")
   assert dropped("{\"type\":2,\"style\":1,\"label\":\"A\"}")
-  // Neither a label nor an emoji is the same class of malformed.
   assert dropped("{\"type\":2,\"style\":1,\"custom_id\":\"x\"}")
-  // An action button whose style this build cannot name.
   assert dropped("{\"type\":2,\"style\":9,\"custom_id\":\"x\",\"label\":\"A\"}")
 }
 
-/// Discord always sends `style`; a hand-built payload may not.
 pub fn absent_button_style_defaults_to_secondary_test() {
   let assert Ok(Button(kind:, ..)) =
     parse_child("{\"type\":2,\"custom_id\":\"x\",\"label\":\"A\"}")
@@ -118,7 +108,6 @@ pub fn absent_button_style_defaults_to_secondary_test() {
     == ActionButton(custom_id: "x", style: SecondaryButton, label: Text("A"))
 }
 
-/// A button says something with text, an emoji, or both, and never neither.
 pub fn button_emoji_decodes_test() {
   let assert Ok(Button(kind: ActionButton(label:, ..), ..)) =
     parse_child(
@@ -165,8 +154,6 @@ pub fn action_row_nests_test() {
     == ActionButton(custom_id: "b", style: SecondaryButton, label: Text("B"))
 }
 
-/// A row inside a row is a 400, and no longer a value that can be built: the
-/// inner one is dropped from the outer row's children.
 pub fn a_nested_row_is_dropped_test() {
   let assert Ok(ActionRow(components:, ..)) =
     parse(
@@ -175,8 +162,6 @@ pub fn a_nested_row_is_dropped_test() {
   assert components == []
 }
 
-/// A modal's text input is type 4, a child this build does not model. The row
-/// drops it and keeps the button beside it.
 pub fn a_row_filters_unmodelled_children_test() {
   let text =
     "{\"type\":1,\"components\":[{\"custom_id\":\"name\",\"label\":\"Name\","
@@ -257,8 +242,6 @@ pub fn channel_select_carries_its_channel_types_test() {
     )
 }
 
-/// The select is usually another bot's; a channel type this build has no name
-/// for is dropped from the list, and the known one beside it survives.
 pub fn unmodelled_channel_type_in_a_select_is_filtered_test() {
   let assert Ok(SelectMenu(kind:, ..)) =
     parse_child("{\"type\":8,\"custom_id\":\"c\",\"channel_types\":[99,0]}")
@@ -266,7 +249,6 @@ pub fn unmodelled_channel_type_in_a_select_is_filtered_test() {
     == ChannelSelect(channel_types: [channel.GuildText], default_channels: [])
 }
 
-/// A dropped default would pre-select the wrong things, so this fails instead.
 pub fn unknown_default_value_type_is_an_error_test() {
   let assert Error(_) =
     parse_child(
@@ -274,11 +256,8 @@ pub fn unknown_default_value_type_is_an_error_test() {
     )
 }
 
-/// Another bot's Components V2 message arrives in your MESSAGE_CREATE. A type
-/// this build has no name for decodes as `None`, so the containing list holds
-/// only the rows it can name.
 pub fn unmodelled_component_types_are_dropped_test() {
-  let types = [4, 9, 10, 12, 17, 23]
+  let types = [2, 4, 11, 18, 23, 26, 28, 99]
   list.each(types, fn(wire) {
     assert json.parse(
         "{\"type\":" <> int.to_string(wire) <> ",\"content\":\"hi\"}",
@@ -288,8 +267,6 @@ pub fn unmodelled_component_types_are_dropped_test() {
   })
 }
 
-/// One table for the wire numbering, shared with `model/interaction`, which
-/// reads the same numbers off a component interaction.
 pub fn the_component_type_table_round_trips_test() {
   let table = [
     #(1, component.ActionRowType),
@@ -300,13 +277,29 @@ pub fn the_component_type_table_round_trips_test() {
     #(6, component.RoleSelectType),
     #(7, component.MentionableSelectType),
     #(8, component.ChannelSelectType),
+    #(9, component.SectionType),
+    #(10, component.TextDisplayType),
+    #(11, component.ThumbnailType),
+    #(12, component.MediaGalleryType),
+    #(13, component.FileType),
+    #(14, component.SeparatorType),
+    #(17, component.ContainerType),
+    #(18, component.LabelType),
+    #(19, component.FileUploadType),
+    #(21, component.RadioGroupType),
+    #(22, component.CheckboxGroupType),
+    #(23, component.CheckboxType),
+    #(24, component.CollapsibleType),
+    #(25, component.OverflowMenuType),
+    #(26, component.MenuActionItemType),
+    #(28, component.ColorPickerType),
   ]
   list.each(table, fn(row) {
     let #(wire, kind) = row
     assert component.component_type_from_int(wire) == Some(kind)
     assert component.component_type_to_int(kind) == wire
   })
-  assert component.component_type_from_int(17) == None
+  assert component.component_type_from_int(27) == None
 }
 
 pub fn component_type_matches_the_wire_test() {
@@ -345,7 +338,6 @@ pub fn component_type_matches_the_wire_test() {
   })
 }
 
-/// There is no `list.range`: `int.range` is a fold and excludes `to`.
 fn buttons(count: Int) -> List(component.RowChild) {
   int.range(from: count, to: 0, with: [], run: fn(acc, n) {
     let name = int.to_string(n)
@@ -355,12 +347,11 @@ fn buttons(count: Int) -> List(component.RowChild) {
 
 fn row_widths(rows: List(component.Component)) -> List(Int) {
   list.map(rows, fn(row) {
-    let ActionRow(components:, ..) = row
+    let assert ActionRow(components:, ..) = row
     list.length(components)
   })
 }
 
-/// Buttons go five to a row, which is Discord's limit.
 pub fn rows_packs_seven_buttons_into_two_rows_test() {
   assert row_widths(component.rows(buttons(7))) == [5, 2]
 }
@@ -380,7 +371,6 @@ pub fn rows_packing_table_test() {
   })
 }
 
-/// A select menu takes a whole row.
 pub fn rows_gives_a_select_its_own_row_test() {
   let mixed =
     list.flatten([
@@ -404,8 +394,6 @@ pub fn rows_preserves_order_test() {
   assert ids == ["1", "2", "3", "4", "5", "6", "7"]
 }
 
-/// A row is not a row's child, so an existing one cannot be handed to `rows`
-/// at all. The caller appends it, and what comes back is only ever rows.
 pub fn rows_returns_rows_a_caller_can_append_to_test() {
   let existing = ActionRow(id: Some(1), components: buttons(3))
   let mixed =
@@ -422,14 +410,6 @@ pub fn rows_returns_rows_a_caller_can_append_to_test() {
     ]
 }
 
-/// Types 9 to 23 are top-level Components V2 elements. They are dropped from
-/// the containing list on decode.
-pub fn a_components_v2_element_is_dropped_test() {
-  assert json.parse("{\"type\":17,\"components\":[]}", component.decoder())
-    == Ok(None)
-}
-
-/// A create body that spells out its defaults clears things on the next edit.
 pub fn button_encodes_without_its_defaults_test() {
   assert encode_child(component.button("go", "Go"))
     == "{\"type\":2,\"style\":1,\"label\":\"Go\",\"custom_id\":\"go\"}"
@@ -500,8 +480,6 @@ pub fn decode_encode_round_trip_test() {
   assert encode(value) == text
 }
 
-/// The exported style codecs are the copies nothing else exercises, and
-/// Discord writes the style as `2` and as `2.0`.
 pub fn the_standalone_button_style_codecs_are_wired_together_test() {
   let assert Ok(Some(style)) = json.parse("4", component.button_style_decoder())
   assert style == DangerButton
@@ -511,4 +489,83 @@ pub fn the_standalone_button_style_codecs_are_wired_together_test() {
     == Ok(Some(DangerButton))
 
   assert json.parse("9", component.button_style_decoder()) == Ok(None)
+}
+
+pub fn a_text_display_round_trips_test() {
+  let wire = "{\"type\":10,\"id\":4,\"content\":\"# Hi\"}"
+  let assert Ok(value) = parse(wire)
+  assert encode(value) == wire
+}
+
+pub fn a_section_with_a_thumbnail_round_trips_test() {
+  let wire =
+    "{\"type\":9,\"components\":[{\"type\":10,\"content\":\"a\"}],\"accessory\":{\"type\":11,\"media\":{\"url\":\"https://x.y/z.png\"},\"description\":\"alt\",\"spoiler\":true,\"size\":3}}"
+  let assert Ok(value) = parse(wire)
+  assert encode(value) == wire
+}
+
+pub fn a_section_with_a_button_round_trips_test() {
+  let wire =
+    "{\"type\":9,\"components\":[{\"type\":10,\"content\":\"a\"}],\"accessory\":{\"type\":2,\"style\":1,\"label\":\"Go\",\"custom_id\":\"go\"}}"
+  let assert Ok(value) = parse(wire)
+  assert encode(value) == wire
+}
+
+pub fn a_container_round_trips_test() {
+  let wire =
+    "{\"type\":17,\"components\":[{\"type\":14,\"divider\":false,\"spacing\":2},{\"type\":12,\"items\":[{\"media\":{\"url\":\"https://x.y/z.png\"}}]},{\"type\":13,\"file\":{\"url\":\"attachment://a.pdf\"}}],\"accent_color\":703487,\"spoiler\":true}"
+  let assert Ok(value) = parse(wire)
+  assert encode(value) == wire
+}
+
+pub fn a_collapsible_round_trips_test() {
+  let wire =
+    "{\"type\":24,\"items\":[{\"label\":\"Fixes\",\"description\":\"small\",\"expanded\":true,\"components\":[{\"type\":10,\"content\":\"a\"}]}]}"
+  let assert Ok(value) = parse(wire)
+  assert encode(value) == wire
+}
+
+pub fn an_overflow_menu_round_trips_test() {
+  let wire =
+    "{\"type\":1,\"components\":[{\"type\":25,\"groups\":[{\"label\":\"More\",\"components\":[{\"type\":26,\"custom_id\":\"kick\",\"label\":\"Kick\",\"style\":1},{\"type\":26,\"custom_id\":\"ban\",\"label\":\"Ban\",\"style\":2,\"description\":\"for good\"},{\"type\":26,\"label\":\"Docs\",\"style\":3,\"url\":\"https://x.y\"}]}]}]}"
+  let assert Ok(value) = parse(wire)
+  assert encode(value) == wire
+}
+
+pub fn received_media_keeps_its_size_and_sends_its_url_test() {
+  let assert Ok(component.MediaGallery(items: [item], ..) as value) =
+    parse(
+      "{\"type\":12,\"id\":1,\"items\":[{\"media\":{\"url\":\"u\",\"proxy_url\":\"p\",\"width\":4,\"height\":3,\"content_type\":\"image/png\",\"attachment_id\":\"9\"}}]}",
+    )
+  assert item.media.dimensions
+    == Some(attachment.Dimensions(width: 4, height: 3))
+  assert item.media.attachment_id == Some(id.from_string("9"))
+  assert encode(value)
+    == "{\"type\":12,\"id\":1,\"items\":[{\"media\":{\"url\":\"u\"}}]}"
+}
+
+pub fn a_container_drops_only_what_it_cannot_name_test() {
+  let assert Ok(component.Container(components:, ..)) =
+    parse(
+      "{\"type\":17,\"components\":[{\"type\":99},{\"type\":10,\"content\":\"a\"}]}",
+    )
+  assert components == [component.text("a")]
+}
+
+pub fn only_rows_of_buttons_and_selects_stay_off_v2_test() {
+  let legacy =
+    component.rows([
+      component.button("a", "A"),
+      component.select("b", UserSelect(default_users: [])),
+    ])
+  assert !component.needs_v2([])
+  assert !component.needs_v2(legacy)
+  assert component.needs_v2(list.append(legacy, [component.separator()]))
+  assert component.needs_v2(
+    component.rows([
+      component.overflow_menu([
+        component.menu_item("Kick", component.MenuAction("kick")),
+      ]),
+    ]),
+  )
 }

@@ -17,7 +17,6 @@ import glyde/mentions
 import glyde/message.{type Message, IntNonce, StringNonce}
 import glyde/rest/body
 
-/// The smallest payload Discord actually sends for a message.
 fn defaults() -> List(#(String, String)) {
   [
     #("id", "\"1000\""),
@@ -40,8 +39,6 @@ fn defaults() -> List(#(String, String)) {
   ]
 }
 
-/// `overrides` applied by key, so a key appears exactly once. Splicing them
-/// onto the end would emit the key twice and let the reader pick.
 fn msg(overrides: List(#(String, String))) -> String {
   let overridden = list.map(overrides, fn(pair) { pair.0 })
   let kept =
@@ -62,8 +59,6 @@ fn decode_msg(overrides: List(#(String, String))) -> Message {
   value
 }
 
-/// Absent means Discord never fetched the replied-to message; null means it
-/// was deleted.
 pub fn referenced_message_keeps_absent_and_null_apart_test() {
   assert decode_msg([]).referenced_message == Absent
   assert decode_msg([#("referenced_message", "null")]).referenced_message
@@ -75,7 +70,6 @@ pub fn referenced_message_keeps_absent_and_null_apart_test() {
   assert inner.content == "hi"
 }
 
-/// The exact shape Discord sends after the replied-to message is deleted.
 pub fn deleted_reply_target_decodes_rather_than_failing_test() {
   let assert Ok(value) =
     parse(
@@ -90,7 +84,6 @@ pub fn deleted_reply_target_decodes_rather_than_failing_test() {
   assert value.type_ == message.ReplyMessage
 }
 
-/// For callers who do not care why it is missing.
 pub fn referenced_collapses_all_three_states_test() {
   assert message.referenced(decode_msg([])) == None
   assert message.referenced(decode_msg([#("referenced_message", "null")]))
@@ -101,7 +94,6 @@ pub fn referenced_collapses_all_three_states_test() {
   assert inner.id == id.from_string("1000")
 }
 
-/// The recursion is real: a reply to a reply nests.
 pub fn referenced_message_nests_test() {
   let inner = msg([#("id", "\"7\"")])
   let middle = msg([#("id", "\"8\""), #("referenced_message", inner)])
@@ -138,7 +130,6 @@ pub fn minimal_message_decodes_test() {
   assert value.position == None
 }
 
-/// Without the MESSAGE_CONTENT intent these arrive empty, not absent.
 pub fn missing_message_content_intent_yields_empty_not_an_error_test() {
   let assert Ok(value) =
     parse(
@@ -152,7 +143,6 @@ pub fn missing_message_content_intent_yields_empty_not_an_error_test() {
   assert value.components == []
 }
 
-/// Discord sends an explicit null for these on partial and cached payloads.
 pub fn explicit_nulls_do_not_fail_the_message_test() {
   let nullable = [
     "embeds", "attachments", "components", "mentions", "mention_roles",
@@ -180,7 +170,6 @@ pub fn null_arrays_become_empty_test() {
   assert value.components == []
 }
 
-/// `author.bot` is true for every bot, so `webhook_id` is the documented test.
 pub fn webhook_author_decodes_and_is_detected_test() {
   let assert Ok(value) =
     parse(
@@ -212,21 +201,15 @@ pub fn gateway_extras_decode_test() {
   assert value.guild_id == Some(id.from_string("4000"))
   let assert Some(member) = value.member
   assert member.nick == Some("Bobby")
-  // The gateway member has no `user` key: the author is the sibling field.
   assert member.user == None
 }
 
-/// A number past 2^53-1 cannot be held exactly, `wire.integer` refuses it,
-/// and `decode.optional_field` passes that failure up: without a total nonce
-/// decoder one oversized nonce takes the whole message down.
 pub fn an_oversized_nonce_costs_the_nonce_and_not_the_message_test() {
   let value = decode_msg([#("nonce", "12345678901234567890")])
-  // `None`, not a variant of its own: `Nonce` is also what a create sends.
   assert value.nonce == None
   assert value.content == "hi"
 }
 
-/// Discord echoes back whatever was sent, so both spellings arrive.
 pub fn nonce_accepts_a_string_or_an_integer_test() {
   assert decode_msg([#("nonce", "\"abc\"")]).nonce == Some(StringNonce("abc"))
   assert decode_msg([#("nonce", "42")]).nonce == Some(IntNonce(42))
@@ -238,8 +221,6 @@ pub fn nonce_encodes_back_to_what_it_was_test() {
   assert json.to_string(message.nonce_to_json(IntNonce(42))) == "42"
 }
 
-/// The live range is 0 to 46 with holes at 13, 30, 33 to 35, 40 to 43 and 45.
-/// Indexing this enum by position maps a third of it to the wrong value.
 fn message_type_holes() -> set.Set(Int) {
   set.from_list([13, 30, 33, 34, 35, 40, 41, 42, 43, 45])
 }
@@ -260,8 +241,6 @@ pub fn message_type_round_trips_across_the_whole_range_test() {
   })
 }
 
-/// A `type` this build has no name for is a glyde bug, so it fails the decode
-/// rather than making every caller unwrap.
 pub fn unmodelled_message_type_fails_test() {
   assert message.message_type_from_int(9999) == None
   let assert Error(_) = parse(msg([#("type", "9999")]))
@@ -329,8 +308,6 @@ pub fn message_flags_builds_from_a_list_test() {
   assert flags.to_int(flags) == 68
 }
 
-/// Edit Message says to include every bit already set, including the ones this
-/// build cannot name.
 pub fn editing_flags_preserves_bits_this_build_cannot_name_test() {
   let future_bit = 1_048_576
   let flags = flags.from_int(future_bit + 64)
@@ -344,7 +321,6 @@ pub fn editing_flags_preserves_bits_this_build_cannot_name_test() {
   assert !message.has_flag(removed, message.Ephemeral)
 }
 
-/// Clearing an unset flag never produces a negative intermediate.
 pub fn without_flag_is_a_no_op_when_the_flag_is_unset_test() {
   let flags = flags.from_int(64)
   assert message.without_flag(flags, message.Crossposted) == flags
@@ -381,7 +357,6 @@ pub fn message_flags_encode_as_an_integer_test() {
   assert json.to_string(flags.to_json(flags.from_int(68))) == "68"
 }
 
-/// Absent means DEFAULT, not unknown.
 pub fn absent_message_reference_type_means_default_test() {
   let value =
     decode_msg([
@@ -403,8 +378,6 @@ pub fn forward_reference_decodes_test() {
   assert reference.type_ == message.ForwardReference
 }
 
-/// CHANNEL_FOLLOW_ADD and THREAD_CREATED reference a channel and carry no
-/// message id, so requiring one is wrong.
 pub fn message_reference_without_a_message_id_decodes_test() {
   let value =
     decode_msg([
@@ -447,7 +420,6 @@ pub fn reaction_decodes_test() {
   assert reaction.burst_colors == ["ff0000"]
 }
 
-/// A cached or replayed payload lacks the super-reaction fields.
 pub fn reaction_without_the_super_reaction_fields_decodes_test() {
   let value =
     decode_msg([
@@ -463,8 +435,6 @@ pub fn reaction_without_the_super_reaction_fields_decodes_test() {
   assert reaction.burst_colors == []
 }
 
-/// A null `count_details` is the same nothing as an absent one. It used to
-/// sink the whole message, because only absence was defaulted.
 pub fn reaction_with_a_null_count_details_decodes_test() {
   let value =
     decode_msg([
@@ -479,8 +449,6 @@ pub fn reaction_with_a_null_count_details_decodes_test() {
     == message.ReactionCountDetails(burst: 0, normal: 0)
 }
 
-/// A custom emoji deleted since the reaction was added arrives with a null
-/// name.
 pub fn reaction_on_a_deleted_custom_emoji_decodes_test() {
   let value =
     decode_msg([
@@ -491,8 +459,6 @@ pub fn reaction_on_a_deleted_custom_emoji_decodes_test() {
     == emoji.Custom(id: id.from_string("77"), name: None, animated: False)
 }
 
-/// Discord splices `member` into each element of `mentions` rather than
-/// sending a parallel array.
 pub fn mentions_carry_their_spliced_member_test() {
   let value =
     decode_msg([
@@ -522,7 +488,6 @@ pub fn mention_roles_and_everyone_decode_test() {
   assert value.mention_roles == [id.from_string("7"), id.from_string("8")]
 }
 
-/// Crossposted messages only, and only from public text channels.
 pub fn mention_channels_decode_test() {
   let value =
     decode_msg([
@@ -560,8 +525,6 @@ pub fn sticker_items_decode_test() {
     ]
 }
 
-/// `type` on a channel mention and `format_type` on a sticker item are always
-/// sent, so an unmodelled value is a glyde bug that fails the decode.
 pub fn unmodelled_mention_and_sticker_discriminators_fail_test() {
   let assert Error(_) =
     parse(
@@ -619,22 +582,19 @@ pub fn components_decode_test() {
   assert list.length(value.components) == 1
 }
 
-/// The message belongs to another bot, so an unmodelled component must not
-/// sink it: it is dropped from the list, and the row beside it survives.
 pub fn a_components_v2_message_from_another_bot_decodes_test() {
   let value =
     decode_msg([
       #("flags", "32768"),
       #(
         "components",
-        "[{\"type\":17,\"accent_color\":1},{\"type\":1,\"components\":[]}]",
+        "[{\"type\":99,\"accent_color\":1},{\"type\":1,\"components\":[]}]",
       ),
     ])
   assert value.components == [component.ActionRow(id: None, components: [])]
   assert message.has_flag(value.flags, message.IsComponentsV2)
 }
 
-/// Discord writes the same integer field as `2` and as `2.0`.
 pub fn integer_fields_accept_both_json_number_spellings_test() {
   let plain =
     decode_msg([#("type", "19"), #("flags", "64"), #("position", "4")])
@@ -647,8 +607,6 @@ pub fn integer_fields_accept_both_json_number_spellings_test() {
   assert plain == decimal
 }
 
-/// The docs claim MESSAGE_UPDATE carries a full message. Unfurling a link
-/// sends four keys.
 pub fn message_decoder_rejects_a_partial_update_test() {
   let assert Error(_) =
     parse(
@@ -676,8 +634,6 @@ pub fn update_decoder_returns_the_full_message_when_there_is_one_test() {
   assert value.id == id.from_string("1000")
 }
 
-/// A full update that no longer fits is a bug report, not a partial. Deciding
-/// on a failed decode instead files a Discord change as an embed unfurl.
 pub fn update_decoder_refuses_a_full_message_that_stopped_fitting_test() {
   let assert Error(_) =
     json.parse(
@@ -692,7 +648,6 @@ pub fn update_decoder_refuses_a_full_message_that_stopped_fitting_test() {
     )
 }
 
-/// A DM update has no `guild_id`.
 pub fn update_decoder_handles_a_dm_test() {
   let assert Ok(value) =
     json.parse(
@@ -722,7 +677,6 @@ pub fn empty_pin_list_decodes_test() {
   assert value == message.PinList(items: [], has_more: False)
 }
 
-/// The exported enum codecs are the copies nothing else exercises.
 pub fn the_standalone_message_codecs_are_wired_to_their_own_ladder_test() {
   let assert Ok(reply) = json.parse("19", message.message_type_decoder())
   assert reply == message.ReplyMessage
@@ -738,7 +692,6 @@ pub fn the_standalone_message_codecs_are_wired_to_their_own_ladder_test() {
   assert json.to_string(flags.to_json(flags)) == "4"
 }
 
-/// A whole number spelled as a JSON float decodes; a fractional one does not.
 pub fn the_standalone_message_codecs_take_a_whole_float_test() {
   assert json.parse("19.0", message.message_type_decoder())
     == Ok(message.ReplyMessage)
@@ -749,7 +702,6 @@ pub fn the_standalone_message_codecs_take_a_whole_float_test() {
   assert json.parse("19.5", message.message_type_decoder()) |> result.is_error
 }
 
-/// A value this build has no name for fails the decode.
 pub fn an_unmodelled_message_enum_fails_test() {
   assert json.parse("999", message.message_type_decoder()) |> result.is_error
   assert json.parse("7", message.message_reference_type_decoder())
@@ -764,8 +716,6 @@ fn edited(payload: message.Edit) -> String {
   payload_json(message.edit_body(payload))
 }
 
-/// What these tests pin is the `payload_json` document. With files that body
-/// goes out as multipart, and the fields are the same either way.
 fn payload_json(sent: body.Body) -> String {
   let assert body.Form(payload:, files: _) = sent
   json.to_string(json.object(payload))
@@ -775,8 +725,6 @@ pub fn an_empty_create_is_an_empty_object_test() {
   assert created(message.new()) == "{}"
 }
 
-/// A body carrying `"embeds":null,"tts":false` says something about fields the
-/// caller never touched.
 pub fn plain_text_carries_nothing_else_test() {
   assert created(message.text("hello")) == "{\"content\":\"hello\"}"
 }
@@ -784,7 +732,7 @@ pub fn plain_text_carries_nothing_else_test() {
 pub fn a_reply_writes_the_reference_test() {
   let body =
     message.text("hello")
-    |> message.allowed_mentions(mentions.none())
+    |> message.allowed_mentions(mentions.none)
     |> message.reply_to(id.from_string("5"))
 
   assert created(body)
@@ -793,8 +741,6 @@ pub fn a_reply_writes_the_reference_test() {
     <> "\"message_reference\":{\"type\":0,\"message_id\":\"5\",\"fail_if_not_exists\":true}}"
 }
 
-/// `glyde.reply` sets the reference last, on a message the handler has
-/// already built, so it has to leave the rest of it alone.
 pub fn reply_to_keeps_what_was_set_before_it_test() {
   let card = embed.new() |> embed.title("card")
   let before = message.text("hi") |> message.embed(card) |> message.tts
@@ -809,7 +755,6 @@ pub fn reply_to_keeps_what_was_set_before_it_test() {
   )
 }
 
-/// The one create Discord accepts with nothing but a reference.
 pub fn a_forward_needs_a_channel_test() {
   let body =
     message.new()
@@ -849,8 +794,6 @@ pub fn a_file_becomes_an_attachments_entry_test() {
     <> "\"attachments\":[{\"id\":0,\"filename\":\"chart.png\",\"description\":\"a chart\"}]}"
 }
 
-/// The wire format follows the files: JSON without, multipart with, and the
-/// caller never picks.
 pub fn attaching_a_file_makes_the_body_multipart_test() {
   let assert Ok(boundary) = body.boundary("glyde")
   let content_type = fn(payload) {
@@ -867,8 +810,6 @@ pub fn attaching_a_file_makes_the_body_multipart_test() {
     == Some("multipart/form-data; boundary=\"glyde\"")
 }
 
-/// One row per setter, each from `new()`, so the expected string is that
-/// setter's whole effect and nothing else's.
 pub fn each_setter_writes_its_own_key_test() {
   let card = embed.new() |> embed.title("t")
   let row = case component.rows([component.button("ok", "OK")]) {
@@ -895,13 +836,12 @@ pub fn each_setter_writes_its_own_key_test() {
       "{\"sticker_ids\":[\"1\",\"2\"]}",
     ),
     #(
-      message.new() |> message.allowed_mentions(mentions.none()),
+      message.new() |> message.allowed_mentions(mentions.none),
       "{\"allowed_mentions\":{\"parse\":[],\"replied_user\":false}}",
     ),
     #(message.new() |> message.tts, "{\"tts\":true}"),
     #(message.new() |> message.suppress_embeds, "{\"flags\":4}"),
     #(message.new() |> message.silent, "{\"flags\":4096}"),
-    // The two named flags share one field, so they have to stack.
     #(
       message.new() |> message.suppress_embeds |> message.silent,
       "{\"flags\":4100}",
@@ -914,7 +854,6 @@ pub fn each_setter_writes_its_own_key_test() {
   })
 }
 
-/// An empty array is an absence on a create; on an edit it is an instruction.
 pub fn empty_lists_are_omitted_on_a_create_test() {
   let body =
     message.Draft(
@@ -940,13 +879,10 @@ pub fn booleans_are_only_written_when_true_test() {
   })
 }
 
-/// Discord ignores `enforce_nonce` without a nonce, and `NoNonce` is the only
-/// way to say "no nonce", so the inert pair cannot be built at all.
 pub fn enforcement_without_a_nonce_is_not_written_test() {
   assert created(message.Draft(..message.new(), nonce: message.NoNonce)) == "{}"
 }
 
-/// Zero flags is Discord's default, so writing it says nothing.
 pub fn no_flags_is_not_written_test() {
   assert created(message.Draft(..message.new(), flags: message.no_flags))
     == "{}"
@@ -970,8 +906,6 @@ pub fn a_nonce_goes_out_ahead_of_the_body_test() {
     == "{\"content\":\"hi\",\"nonce\":\"abc\",\"enforce_nonce\":true}"
 }
 
-/// A nonce exists so a retried POST does not post twice, so the plain
-/// constructor is the enforcing one.
 pub fn a_nonce_enforces_itself_by_default_test() {
   let body = message.with_nonce(message.text("hi"), message.StringNonce("abc"))
 
@@ -979,8 +913,6 @@ pub fn a_nonce_enforces_itself_by_default_test() {
     == "{\"content\":\"hi\",\"nonce\":\"abc\",\"enforce_nonce\":true}"
 }
 
-/// Discord echoes the nonce on MESSAGE_CREATE either way, so opting out of the
-/// dedup takes its own constructor.
 pub fn a_correlation_nonce_can_opt_out_of_the_dedup_test() {
   let body =
     message.with_correlation_nonce(
@@ -1052,8 +984,6 @@ pub fn a_full_embed_keeps_discords_field_order_test() {
     <> "\"fields\":[{\"name\":\"n\",\"value\":\"v\",\"inline\":true}]}"
 }
 
-/// One `Embed` type both ways: the receive-only fields are dropped by
-/// `to_json`, so a value read off the wire posts back without a conversion.
 pub fn a_received_embed_drops_receive_only_fields_on_send_test() {
   let assert Ok(received) =
     json.parse(
@@ -1068,7 +998,6 @@ pub fn a_received_embed_drops_receive_only_fields_on_send_test() {
     == "{\"title\":\"t\",\"image\":{\"url\":\"i\"}}"
 }
 
-/// An embed that arrived with `inline` set goes back out the same.
 pub fn an_embed_field_always_states_inline_test() {
   let value =
     embed.Embed(..embed.new(), fields: [
@@ -1079,10 +1008,8 @@ pub fn an_embed_field_always_states_inline_test() {
     == "{\"fields\":[{\"name\":\"n\",\"value\":\"v\",\"inline\":false}]}"
 }
 
-/// A flags-only edit carrying the policy is refused on another app's message,
-/// which is how suppressing embeds on someone else's message breaks.
 pub fn the_policy_rides_with_content_and_components_test() {
-  let base = message.new_edit(mentions.none())
+  let base = message.new_edit(mentions.none)
   let policy = "\"allowed_mentions\":{\"parse\":[],\"replied_user\":false}"
   let suppress = message.message_flags(of: [message.SuppressEmbeds])
 
@@ -1096,7 +1023,6 @@ pub fn the_policy_rides_with_content_and_components_test() {
       "{" <> policy <> ",\"components\":[]}",
     ),
     #(message.Edit(..base, flags: Present(suppress)), "{\"flags\":4}"),
-    // Presence decides it: an edit to "" is still an edit to the content.
     #(
       message.Edit(..base, content: Present("")),
       "{\"content\":\"\"," <> policy <> "}",
@@ -1113,11 +1039,10 @@ pub fn the_policy_rides_with_content_and_components_test() {
   })
 }
 
-/// The rule governs whether the key is written, never what goes in it.
 pub fn the_caller_s_policy_is_never_rewritten_test() {
   let body =
     message.Edit(
-      ..message.new_edit(mentions.all() |> mentions.ping_reply(True)),
+      ..message.new_edit(mentions.all |> mentions.ping_reply(True)),
       content: Present("hi"),
     )
 
@@ -1126,16 +1051,14 @@ pub fn the_caller_s_policy_is_never_rewritten_test() {
     <> "{\"parse\":[\"users\",\"roles\",\"everyone\"],\"replied_user\":true}}"
 }
 
-/// Discord does not re-parse mentions on a PATCH that changes neither the
-/// content nor the components.
 pub fn an_edit_that_changes_nothing_says_nothing_test() {
-  assert edited(message.new_edit(mentions.all())) == "{}"
+  assert edited(message.new_edit(mentions.all)) == "{}"
 }
 
 pub fn the_documented_edit_test() {
   let body =
     message.Edit(
-      ..message.new_edit(mentions.none()),
+      ..message.new_edit(mentions.none),
       content: Present("new"),
       embeds: Null,
       attachments: attachment.SetAttachments(
@@ -1150,10 +1073,8 @@ pub fn the_documented_edit_test() {
     <> "\"attachments\":[{\"id\":\"77\"}]}"
 }
 
-/// `Present([])` empties the list and `Null` nulls it. With IS_COMPONENTS_V2
-/// set Discord wants `embeds` reset to `[]` specifically.
 pub fn the_three_states_of_an_edited_list_test() {
-  let base = message.new_edit(mentions.none())
+  let base = message.new_edit(mentions.none)
 
   let cases = [
     #(Absent, "{}"),
@@ -1169,7 +1090,7 @@ pub fn the_three_states_of_an_edited_list_test() {
 
 pub fn stripping_the_components_sends_an_empty_array_test() {
   let body =
-    message.Edit(..message.new_edit(mentions.none()), components: Present([]))
+    message.Edit(..message.new_edit(mentions.none), components: Present([]))
 
   assert edited(body)
     == "{\"allowed_mentions\":{\"parse\":[],\"replied_user\":false},"
@@ -1179,22 +1100,21 @@ pub fn stripping_the_components_sends_an_empty_array_test() {
 pub fn edited_flags_go_out_as_the_bitfield_test() {
   let body =
     message.Edit(
-      ..message.new_edit(mentions.none()),
+      ..message.new_edit(mentions.none),
       flags: Present(message.message_flags(of: [message.SuppressEmbeds])),
     )
 
   assert edited(body) == "{\"flags\":4}"
 }
 
-/// Omitting the array keeps the existing attachments; an empty one clears them.
 pub fn keeping_attachments_omits_the_key_test() {
-  assert edited(message.new_edit(mentions.none())) == "{}"
+  assert edited(message.new_edit(mentions.none)) == "{}"
 }
 
 pub fn an_empty_array_deletes_all_attachments_test() {
   let body =
     message.Edit(
-      ..message.new_edit(mentions.none()),
+      ..message.new_edit(mentions.none),
       attachments: attachment.SetAttachments(keep: [], add: []),
     )
 
@@ -1207,7 +1127,7 @@ pub fn an_edit_can_keep_one_attachment_and_add_another_test() {
 
   let body =
     message.Edit(
-      ..message.new_edit(mentions.none()),
+      ..message.new_edit(mentions.none),
       attachments: attachment.SetAttachments(
         keep: [attachment.keep(id.from_string("77"))],
         add: [added],
@@ -1221,10 +1141,10 @@ pub fn an_edit_can_keep_one_attachment_and_add_another_test() {
 }
 
 pub fn keeping_attachments_uploads_nothing_test() {
-  assert message.edit_files(message.new_edit(mentions.none())) == []
+  assert message.edit_files(message.new_edit(mentions.none)) == []
   assert message.edit_files(
       message.Edit(
-        ..message.new_edit(mentions.none()),
+        ..message.new_edit(mentions.none),
         attachments: attachment.SetAttachments(keep: [], add: []),
       ),
     )
@@ -1238,7 +1158,6 @@ pub fn bulk_delete_lists_the_ids_test() {
     == "{\"messages\":[\"1\",\"2\"]}"
 }
 
-/// The last payload type in this module that could not reach its endpoint.
 pub fn bulk_delete_has_a_body_test() {
   let ids = [id.from_string("1"), id.from_string("2")]
 
@@ -1246,8 +1165,6 @@ pub fn bulk_delete_has_a_body_test() {
     == body.json([#("messages", json.array(ids, id.to_json))])
 }
 
-/// The smallest message Discord sends, with `extra` keys spliced in, each
-/// written with its trailing comma.
 fn received(content: String, extra: String) -> message.Message {
   let text =
     "{\"id\":\"1000\",\"channel_id\":\"2000\","
@@ -1263,9 +1180,6 @@ fn received(content: String, extra: String) -> message.Message {
   value
 }
 
-/// Echoing a message back: what a create can say survives, and what only a
-/// received message has (attachment URLs, the reply pointer, nonce, tts) does
-/// not.
 pub fn from_carries_what_a_create_can_set_test() {
   let heard =
     received(
@@ -1280,7 +1194,6 @@ pub fn from_carries_what_a_create_can_set_test() {
         <> "\"sticker_items\":[{\"id\":\"11\",\"name\":\"wave\",\"format_type\":1}],"
         <> "\"message_reference\":{\"message_id\":\"9\",\"channel_id\":\"2000\"},"
         <> "\"nonce\":\"abc\","
-        // SUPPRESS_EMBEDS | HAS_THREAD | SUPPRESS_NOTIFICATIONS | IS_VOICE_MESSAGE
         <> "\"flags\":"
         <> string.inspect(4 + 32 + 4096 + 8192)
         <> ",",
@@ -1308,11 +1221,46 @@ pub fn from_carries_components_test() {
     == "{\"components\":[{\"type\":1,\"components\":[]}]," <> "\"flags\":32768}"
 }
 
-/// Without MESSAGE_CONTENT the content arrives as "", and a create that sends
-/// `"content":""` beside nothing else is a 400.
 pub fn from_omits_empty_content_test() {
   let echoed = message.redraft(received("", ""))
 
   assert echoed.content == None
   assert created(echoed) == "{}"
+}
+
+pub fn a_v2_component_sets_the_flag_on_a_draft_test() {
+  let sent = fn(draft) {
+    let assert body.Form(payload:, ..) = message.to_body(draft)
+    list.key_find(payload, "flags") |> result.map(json.to_string)
+  }
+  let v2 = message.new() |> message.component(component.text("hi"))
+  assert sent(v2) == Ok("32768")
+  assert sent(message.silent(v2)) == Ok("36864")
+  assert sent(list.fold(
+      component.rows([component.button("a", "A")]),
+      message.new(),
+      message.component,
+    ))
+    == Error(Nil)
+}
+
+pub fn a_v2_component_sets_the_flag_on_an_edit_test() {
+  let edit =
+    message.Edit(
+      ..message.new_edit(mentions.none),
+      components: Present([component.text("hi")]),
+    )
+  let assert body.Form(payload:, ..) = message.edit_body(edit)
+  assert list.key_find(payload, "flags") |> result.map(json.to_string)
+    == Ok("32768")
+}
+
+pub fn a_bot_join_message_names_who_added_it_test() {
+  let assert Ok(joined) =
+    json.parse(
+      "{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"bot\"},\"type\":7,\"actor\":{\"id\":\"4\",\"username\":\"ada\"}}",
+      message.decoder(),
+    )
+  let assert Some(actor) = joined.actor
+  assert actor.username == "ada"
 }

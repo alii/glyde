@@ -1,19 +1,3 @@
-//// Message embeds. One type for both directions: the receive-only fields
-//// (type, provider, video, proxy urls, media sizes) are `None` on a value you
-//// build and `to_json` never writes them, so a received embed round-trips
-//// through a draft without a conversion.
-////
-//// ```gleam
-//// embed.new()
-//// |> embed.title("glyde")
-//// |> embed.description("A sans-IO Discord library for Gleam.")
-//// |> embed.color(0x5865F2)
-//// |> embed.field("Runs on", "Erlang", inline: True)
-//// ```
-////
-//// Setters replace, `field` appends. Nothing checks a length. Discord allows
-//// a 256 title, a 4096 description, 25 fields and 6000 characters overall.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
@@ -26,47 +10,35 @@ import glyde/wire
 
 pub type Embed {
   Embed(
-    /// Max 256 characters.
     title: Option(String),
-    /// Receive only. An open set: Discord ships values it has not documented.
     type_: Option(EmbedType),
-    /// Max 4096 characters.
     description: Option(String),
-    /// Embeds sharing a url are merged into one by the client.
     url: Option(String),
-    /// ISO-8601. glyde does not own a clock, so this is a string you supply.
     timestamp: Option(String),
-    /// 24-bit RGB, so `0x5865F2` is blurple.
     color: Option(Int),
     footer: Option(EmbedFooter),
-    /// On send only `url` is read. Point it at `attachment://<filename>` to
-    /// use a file uploaded in the same request.
     image: Option(EmbedMedia),
     thumbnail: Option(EmbedMedia),
-    /// Receive only.
     video: Option(EmbedMedia),
-    /// Receive only.
+    audio: Option(EmbedMedia),
     provider: Option(EmbedProvider),
     author: Option(EmbedAuthor),
-    /// Max 25.
     fields: List(EmbedField),
-    /// Receive only.
     flags: EmbedFlags,
   )
 }
 
-/// Discord's documented embed types. Only `Rich` is ever sent by a bot; the
-/// rest are what the client made of a link. An open set on the wire, so a
-/// value this build has no name for decodes as `None`.
 pub type EmbedType {
   Rich
   Image
   Video
+  Audio
   Gifv
   Article
   Link
   PollResult
   AutoModerationMessage
+  ComponentEmbed
 }
 
 pub fn embed_type_from_string(value: String) -> Option(EmbedType) {
@@ -74,11 +46,13 @@ pub fn embed_type_from_string(value: String) -> Option(EmbedType) {
     "rich" -> Some(Rich)
     "image" -> Some(Image)
     "video" -> Some(Video)
+    "audio" -> Some(Audio)
     "gifv" -> Some(Gifv)
     "article" -> Some(Article)
     "link" -> Some(Link)
     "poll_result" -> Some(PollResult)
     "auto_moderation_message" -> Some(AutoModerationMessage)
+    "components" -> Some(ComponentEmbed)
     _ -> None
   }
 }
@@ -88,11 +62,13 @@ pub fn embed_type_to_string(value: EmbedType) -> String {
     Rich -> "rich"
     Image -> "image"
     Video -> "video"
+    Audio -> "audio"
     Gifv -> "gifv"
     Article -> "article"
     Link -> "link"
     PollResult -> "poll_result"
     AutoModerationMessage -> "auto_moderation_message"
+    ComponentEmbed -> "components"
   }
 }
 
@@ -104,14 +80,18 @@ pub type EmbedFlags =
   Flags(EmbedFlag)
 
 pub type EmbedFlag {
-  /// The embed is a content inventory entry, which a bot never sends.
   IsContentInventoryEntry
+  ContainsExplicitContent
+  ContainsGoreContent
+  ContainsSelfHarmContent
 }
 
-/// Discord's embed-flags table: the one named bit is 1 << 5.
 fn embed_flag_bit(flag: EmbedFlag) -> Int {
   case flag {
     IsContentInventoryEntry -> 32
+    ContainsExplicitContent -> 16
+    ContainsGoreContent -> 64
+    ContainsSelfHarmContent -> 128
   }
 }
 
@@ -121,34 +101,24 @@ pub fn has_flag(bits: EmbedFlags, flag: EmbedFlag) -> Bool {
 
 pub type EmbedFooter {
   EmbedFooter(
-    /// Max 2048 characters.
     text: String,
     icon_url: Option(String),
-    /// Receive only.
     proxy_icon_url: Option(String),
   )
 }
 
-/// One record for `image`, `thumbnail` and `video`. On send only `url` goes
-/// out; Discord rejects height, width and proxy_url on an embed you post.
 pub type EmbedMedia {
   EmbedMedia(
     url: Option(String),
     proxy_url: Option(String),
-    /// Discord sends both sides or neither, so one value carries both.
     dimensions: Option(Dimensions),
     content_type: Option(String),
-    /// A thumbhash: a blurred preview to paint while the image loads. The
-    /// version only says how the hash is encoded, so one value carries both.
     placeholder: Option(Placeholder),
-    /// Alt text.
     description: Option(String),
     flags: EmbedMediaFlags,
   )
 }
 
-/// Its own type, not the attachment one: Discord documents a separate table
-/// for embed media, and today it names a single bit.
 pub type EmbedMediaFlags =
   Flags(EmbedMediaFlag)
 
@@ -156,7 +126,6 @@ pub type EmbedMediaFlag {
   IsAnimated
 }
 
-/// Discord's embed-media-flags table: the one named bit is 1 << 5.
 fn media_flag_bit(flag: EmbedMediaFlag) -> Int {
   case flag {
     IsAnimated -> 32
@@ -173,21 +142,17 @@ pub type EmbedProvider {
 
 pub type EmbedAuthor {
   EmbedAuthor(
-    /// Max 256 characters.
     name: String,
     url: Option(String),
     icon_url: Option(String),
-    /// Receive only.
     proxy_icon_url: Option(String),
   )
 }
 
 pub type EmbedField {
-  /// `name` max 256, `value` max 1024, and 6000 characters across the embed.
   EmbedField(name: String, value: String, inline: Bool)
 }
 
-/// An empty embed, to pipe setters onto.
 pub fn new() -> Embed {
   Embed(
     title: None,
@@ -200,6 +165,7 @@ pub fn new() -> Embed {
     image: None,
     thumbnail: None,
     video: None,
+    audio: None,
     provider: None,
     author: None,
     fields: [],
@@ -215,17 +181,14 @@ pub fn description(embed: Embed, description: String) -> Embed {
   Embed(..embed, description: Some(description))
 }
 
-/// Makes the title a link. Without a title it shows nothing.
 pub fn url(embed: Embed, url: String) -> Embed {
   Embed(..embed, url: Some(url))
 }
 
-/// ISO-8601, for the timestamp Discord renders in the footer.
 pub fn timestamp(embed: Embed, iso8601: String) -> Embed {
   Embed(..embed, timestamp: Some(iso8601))
 }
 
-/// The colour of the bar down the left, as 24-bit RGB.
 pub fn color(embed: Embed, rgb: Int) -> Embed {
   Embed(..embed, color: Some(rgb))
 }
@@ -269,8 +232,6 @@ pub fn footer(embed: Embed, text: String) -> Embed {
   )
 }
 
-/// Append a field. Discord shows up to three inline fields side by side and
-/// stacks the rest.
 pub fn field(
   embed: Embed,
   name: String,
@@ -283,13 +244,8 @@ pub fn field(
   )
 }
 
-/// Discord's cap across every embed on one message, not per embed. In UTF-16
-/// code units, so an emoji spends two of them.
 pub const total_character_limit: Int = 6000
 
-/// What Discord counts against `total_character_limit`: title, description,
-/// footer text, author name, and every field name and value, over all the
-/// embeds a message carries. One embed on its own is `character_count([it])`.
 pub fn character_count(embeds: List(Embed)) -> Int {
   list.fold(embeds, 0, fn(total, embed) { total + counted(embed) })
 }
@@ -317,8 +273,6 @@ fn counted(embed: Embed) -> Int {
   })
 }
 
-/// The send shape. Type, provider, video, proxy urls and media sizes are not
-/// written: Discord ignores them on a create anyway.
 pub fn to_json(embed: Embed) -> Json {
   wire.object([
     #("title", wire.put(wire.opt(embed.title), json.string)),
@@ -334,8 +288,6 @@ pub fn to_json(embed: Embed) -> Json {
   ])
 }
 
-// Discord wants an object here, though the url is the only key that survives a
-// send.
 fn media_to_json(media: EmbedMedia) -> Json {
   wire.object([#("url", wire.put(wire.opt(media.url), json.string))])
 }
@@ -374,6 +326,7 @@ pub fn decoder() -> Decoder(Embed) {
   use image <- wire.opt_field("image", media_decoder())
   use thumbnail <- wire.opt_field("thumbnail", media_decoder())
   use video <- wire.opt_field("video", media_decoder())
+  use audio <- wire.opt_field("audio", media_decoder())
   use provider <- wire.opt_field("provider", provider_decoder())
   use author <- wire.opt_field("author", author_decoder())
   use fields <- wire.list_field("fields", field_decoder())
@@ -389,6 +342,7 @@ pub fn decoder() -> Decoder(Embed) {
     image:,
     thumbnail:,
     video:,
+    audio:,
     provider:,
     author:,
     fields:,

@@ -11,7 +11,6 @@ fn parse(text: String) -> Result(guild.Guild, json.DecodeError) {
   json.parse(text, guild.decoder())
 }
 
-/// One unexpected null in field 31 must not lose the other 46.
 pub fn decodes_the_two_required_fields_alone_test() {
   let assert Ok(bare) = parse("{\"id\":\"2\",\"owner_id\":\"3\"}")
   assert id.to_string(bare.id) == "2"
@@ -31,7 +30,6 @@ pub fn requires_id_and_owner_id_test() {
   let assert Error(_) = parse("{\"id\":\"2\"}")
 }
 
-/// The twelve fields Discord documents as required and then sends as null.
 pub fn tolerates_null_on_every_documented_required_field_test() {
   let assert Ok(sparse) =
     parse(
@@ -51,7 +49,6 @@ pub fn tolerates_null_on_every_documented_required_field_test() {
   assert sparse.safety_alerts_channel_id == None
 }
 
-/// Discord sends `"roles": null` on some partial objects.
 pub fn null_collections_decode_as_empty_test() {
   let assert Ok(nulled) =
     parse(
@@ -81,8 +78,6 @@ pub fn decodes_a_rest_guild_test() {
   assert server.premium_progress_bar_enabled == False
 }
 
-/// `GET /users/@me/guilds` is the only source of `owner` and `permissions`,
-/// and its `permissions` excludes channel overwrites.
 pub fn a_user_guilds_entry_carries_owner_and_permissions_test() {
   let assert Ok(mine) =
     json.parse(
@@ -97,8 +92,6 @@ pub fn a_user_guilds_entry_carries_owner_and_permissions_test() {
   assert mine.features == ["COMMUNITY"]
 }
 
-/// The payload that carries `owner` never carries `owner_id`, so the full
-/// guild decoder is the wrong one to reach for.
 pub fn a_user_guilds_entry_is_not_a_guild_test() {
   let body =
     "{\"id\":\"80351110224678912\",\"name\":\"1337 Krew\",\"owner\":true,\"permissions\":\"36953089\"}"
@@ -106,8 +99,6 @@ pub fn a_user_guilds_entry_is_not_a_guild_test() {
   let assert Ok(_) = json.parse(body, guild.user_guild_decoder())
 }
 
-/// `with_counts=true` is the only way to get the counts, and it answers with
-/// both, so a payload carrying one of them is no counts at all.
 pub fn a_user_guilds_entry_counts_are_optional_test() {
   let cases = [
     "{\"id\":\"1\",\"name\":\"a\"}",
@@ -128,7 +119,6 @@ pub fn a_user_guilds_entry_counts_are_optional_test() {
   assert with.counts == Some(guild.ApproximateCounts(members: 3, presences: 2))
 }
 
-/// Discord adds feature strings at every product launch.
 pub fn features_stay_open_strings_test() {
   let assert Ok(server) =
     parse(
@@ -143,8 +133,6 @@ pub fn features_stay_open_strings_test() {
   assert guild.has_feature(server.features, guild.feature_discoverable) == False
 }
 
-/// `None` is REST, where the question does not apply; a `GatewayCreate` with
-/// empty lists is a gateway create with nothing visible.
 pub fn gateway_create_fields_are_absent_not_empty_test() {
   let assert Ok(from_rest) = parse("{\"id\":\"2\",\"owner_id\":\"3\"}")
   assert from_rest.gateway_create == None
@@ -167,7 +155,6 @@ pub fn gateway_create_fields_are_absent_not_empty_test() {
     )
 }
 
-/// GUILD_CREATE voice states are partial and carry no `guild_id`.
 pub fn a_guild_create_carries_partial_voice_states_test() {
   let assert Ok(server) =
     parse(
@@ -181,13 +168,9 @@ pub fn a_guild_create_carries_partial_voice_states_test() {
   assert room.name == Some("General")
   let assert [who] = created.members
   assert who.roles == []
-  // The keys this payload leaves out do not un-make the block.
   assert created.threads == []
 }
 
-/// `joined_at` is what says this is a GUILD_CREATE. Without it there is no
-/// instant to report, and inventing one hands the caller a timestamp to fail
-/// to parse.
 pub fn the_gateway_block_needs_a_joined_at_test() {
   let assert Ok(server) =
     parse("{\"id\":\"2\",\"owner_id\":\"3\",\"member_count\":2,\"large\":true}")
@@ -274,7 +257,6 @@ pub fn premium_tier_round_trips_test() {
   assert guild.premium_tier_from_int(4) == None
 }
 
-/// An unmodelled enum value decodes as `None` rather than sinking the guild.
 pub fn an_unmodelled_enum_value_does_not_fail_the_guild_test() {
   let assert Ok(future) =
     parse(
@@ -286,7 +268,6 @@ pub fn an_unmodelled_enum_value_does_not_fail_the_guild_test() {
   assert future.mfa_level == None
 }
 
-/// All six flags are suppressions, so a set bit hides a notice.
 pub fn system_channel_flags_name_all_six_bits_test() {
   let cases = [
     #(guild.SuppressJoinNotifications, 1),
@@ -319,8 +300,6 @@ pub fn system_channel_flags_decode_from_json_test() {
   assert guild.has_flag(bits, guild.SuppressGuildReminderNotifications) == False
 }
 
-/// An available guild may still carry `"unavailable": false`, so GUILD_CREATE
-/// has to read the value.
 pub fn guild_create_branches_on_the_unavailable_value_test() {
   let assert Ok(down) =
     json.parse(
@@ -337,7 +316,6 @@ pub fn guild_create_branches_on_the_unavailable_value_test() {
   assert up.name == "up"
 }
 
-/// A guild that is available often omits the key entirely.
 pub fn guild_create_treats_an_absent_key_as_available_test() {
   let assert Ok(guild.AvailableGuild(up)) =
     json.parse(
@@ -347,7 +325,6 @@ pub fn guild_create_treats_an_absent_key_as_available_test() {
   assert up.name == "up"
 }
 
-/// A two-key unavailable stub must not be run through the 47-field decoder.
 pub fn an_unavailable_stub_never_falls_through_test() {
   let assert Error(_) =
     json.parse("{\"id\":\"1\",\"unavailable\":true}", guild.decoder())
@@ -358,8 +335,6 @@ pub fn an_unavailable_stub_never_falls_through_test() {
     )
 }
 
-/// In GUILD_DELETE the key being present means an outage and absent means the
-/// bot left. The value is always true, so reading it says nothing.
 pub fn guild_delete_branches_on_the_key_being_present_test() {
   let assert Ok(outage) =
     json.parse("{\"id\":\"1\",\"unavailable\":true}", guild.departure_decoder())
@@ -370,7 +345,6 @@ pub fn guild_delete_branches_on_the_key_being_present_test() {
   assert removed == guild.GuildGone(id.from_string("1"))
 }
 
-/// A present null, and a present false, still count as present.
 pub fn a_present_null_unavailable_still_means_outage_test() {
   let assert Ok(from_null) =
     json.parse("{\"id\":\"1\",\"unavailable\":null}", guild.departure_decoder())
@@ -384,8 +358,6 @@ pub fn a_present_null_unavailable_still_means_outage_test() {
   assert from_false == guild.GuildOutage(id.from_string("1"))
 }
 
-/// The id read moved in here with the presence read, and it is required: a
-/// GUILD_DELETE without one is a decode error, not a departure.
 pub fn a_departure_needs_an_id_test() {
   let assert Error(_) =
     json.parse("{\"unavailable\":true}", guild.departure_decoder())
@@ -405,7 +377,6 @@ pub fn ban_carries_an_optional_reason_test() {
   assert without_reason.reason == None
 }
 
-/// Discord writes the same integer field as `2` and as `2.0`.
 pub fn a_whole_number_written_as_a_float_still_decodes_test() {
   let assert Ok(server) =
     parse(

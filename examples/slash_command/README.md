@@ -27,11 +27,16 @@ When the reply takes longer to build, `interaction.defer` first to show the
 `interaction.edit_response`:
 
 ```gleam
-let _ = api.execute(api, interaction.defer(it))
-let answer = something_slow()
-let _ =
-  api.execute(api, interaction.edit_response(it, message.Edit(
-    ..message.new_edit(mentions.none()),
-    content: Present(answer),
-  )))
+let assert Ok(_) = interaction.defer(api, it)
+jobs.run(api, fn() {
+  let answer = something_slow()
+  let edit =
+    message.Edit(..message.new_edit(mentions.none), content: Present(answer))
+  let assert Ok(_) = interaction.edit_response(api, it, edit)
+  Nil
+})
 ```
+
+`jobs.run` is from `glyde/jobs`. It gives the work its own process, so the bot
+can handle other events in the meantime. "Slow work" in glyde's README shows how to
+set one up.

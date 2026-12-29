@@ -18,10 +18,6 @@ jobs:
           rebar3-version: "3"
       - run: gleam deps download
       - run: gleam test
-
-  # The examples are the only consumers of glyde's public API from outside the
-  # package, so compiling them catches a breaking change the library's own
-  # tests cannot see.
   example:
     runs-on: ubuntu-latest
     strategy:
@@ -50,3 +46,15 @@ jobs:
           gleam-version: "1.19.1"
           rebar3-version: "3"
       - run: gleam format --check src test
+
+  samey:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.6"
+      - run: bun install --frozen-lockfile
+      - run: bun lint

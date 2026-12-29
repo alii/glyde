@@ -11,8 +11,6 @@ fn host(text: String) -> host.Host {
   host
 }
 
-/// A READY captured from live Discord, with only `_trace` trimmed. Ten of
-/// these keys are undocumented.
 fn captured_ready() -> String {
   json.to_string(
     json.object([
@@ -83,8 +81,6 @@ fn captured_ready() -> String {
   )
 }
 
-/// Through `frame.parse`, because `d` is the `Dynamic` no literal can be
-/// written for.
 fn ready_of(body: String) -> Result(ready.ReadyPayload, ready.ReadyRejected) {
   let assert frame.Dispatch(data:, ..) =
     frame.parse("{\"t\":\"READY\",\"s\":1,\"op\":0,\"d\":" <> body <> "}")
@@ -101,8 +97,6 @@ pub fn ready_decodes_a_captured_payload_test() {
     ))
 }
 
-/// READY is the only carrier of `session_id` and `resume_gateway_url`, and
-/// losing it costs one IDENTIFY out of 1000 a day.
 pub fn ready_needs_only_three_fields_test() {
   assert ready_of(
       "{\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://h.discord.gg\","
@@ -116,7 +110,6 @@ pub fn ready_needs_only_three_fields_test() {
     ))
 }
 
-/// A guild count is worth less than the session it would take down with it.
 pub fn ready_survives_an_unreadable_guild_list_test() {
   let table = ["\"guilds\":[],", "\"guilds\":\"lots\",", "\"guilds\":null,", ""]
   list.each(table, fn(guilds) {
@@ -130,9 +123,6 @@ pub fn ready_survives_an_unreadable_guild_list_test() {
   })
 }
 
-/// A resume host is a hint about which node to come back to. Losing it costs
-/// nothing; rejecting the READY over it would cost the session and an
-/// IDENTIFY out of the 1000 a day.
 pub fn a_resume_url_with_no_host_still_reads_test() {
   let table = ["wss://", "", "/nowhere", "wss://wss://h.discord.gg"]
   list.each(table, fn(resume_url) {
@@ -145,7 +135,6 @@ pub fn a_resume_url_with_no_host_still_reads_test() {
     assert payload.resume_host == None
     assert payload.session_id == "abc"
   })
-  // Absent, null, and wrong-type all read as hostless: the session is kept.
   let table = [
     "{\"session_id\":\"abc\",\"user\":{\"id\":\"7\"}}",
     "{\"session_id\":\"abc\",\"resume_gateway_url\":null,\"user\":{\"id\":\"7\"}}",
@@ -158,8 +147,6 @@ pub fn a_resume_url_with_no_host_still_reads_test() {
   })
 }
 
-/// Which fields were missing decides what the shard says about it, so the
-/// reason is a value rather than a sentence.
 pub fn ready_failures_test() {
   let table = [
     "{}",
@@ -167,7 +154,6 @@ pub fn ready_failures_test() {
     "{\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://h.discord.gg\"}",
     "{\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://h.discord.gg\","
       <> "\"user\":{}}",
-    // A snowflake is a String on the wire, and a JSON number is not one.
     "{\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://h.discord.gg\","
       <> "\"user\":{\"id\":1529362398568517793}}",
   ]
@@ -177,7 +163,6 @@ pub fn ready_failures_test() {
   })
 }
 
-/// `session_id` is an opaque string, not a snowflake.
 pub fn session_id_is_not_a_snowflake_test() {
   let assert Ok(payload) =
     ready_of(

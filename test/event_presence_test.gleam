@@ -14,8 +14,6 @@ fn decoded(name: String, text: String) -> event.Event {
   event.decode(name, payload(text))
 }
 
-/// TYPING_START's timestamp is UNIX SECONDS, the only one in the dispatch
-/// surface that is not ISO-8601.
 pub fn typing_start_timestamp_is_unix_seconds_test() {
   let assert event.TypingStartEvent(typing) =
     decoded(

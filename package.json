@@ -1,0 +1,10 @@
+{
+	"name": "glyde",
+	"private": true,
+	"scripts": {
+		"lint": "samey && samey dead"
+	},
+	"devDependencies": {
+		"samey": "github:trainiac-hq/samey"
+	}
+}

@@ -1,11 +1,3 @@
-//// Channels, threads and permission overwrites.
-////
-//// One flat record with a `type_`, not a sum type: twelve of the thirteen
-//// types carry `name`, so a sum type would force a twelve-arm case to read it.
-////
-//// Only `id` and `type_` are required, so an interaction's partial channel
-//// decodes through the same decoder as a full one.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
@@ -23,7 +15,6 @@ import glyde/rest/seg
 import glyde/user
 import glyde/wire
 
-/// A channel of any kind, threads included.
 pub type Channel {
   Channel(
     id: id.ChannelId,
@@ -34,12 +25,9 @@ pub type Channel {
     name: Option(String),
     topic: Option(String),
     nsfw: Option(Bool),
-    /// May point at a deleted message.
     last_message_id: Option(id.MessageId),
     bitrate: Option(Int),
-    /// 0 means no limit.
     user_limit: Option(Int),
-    /// Slowmode in SECONDS, 0 to 21600. Also gates thread creation.
     rate_limit_per_user: Option(Int),
     recipients: Option(List(user.User)),
     icon: Option(String),
@@ -48,39 +36,21 @@ pub type Channel {
     managed: Option(Bool),
     parent_id: Option(id.ChannelId),
     last_pin_timestamp: Option(String),
-    /// Null means Discord picks the region.
     rtc_region: Option(String),
     video_quality_mode: Option(VideoQualityMode),
-    /// Threads only. Excludes the initial message, and stops at 50 on threads
-    /// created before 2022-07-01.
     message_count: Option(Int),
-    /// Threads only. STOPS COUNTING AT 50.
     member_count: Option(Int),
     thread_metadata: Option(ThreadMetadata),
-    /// The current user's membership: only `flags` and `join_timestamp`.
     member: Option(ThreadMember),
-    /// MINUTES.
     default_auto_archive_duration: Option(ThreadAutoArchiveDuration),
-    /// The invoking user's computed permissions, on the partial channels in an
-    /// interaction's resolved data and nowhere else. The bot's own are
-    /// `app_permissions` on `interaction.Interaction`, a key of the
-    /// interaction rather than of any channel in it.
     permissions: Option(permissions.Effective),
-    /// `None` on the shapes that drop the key, an interaction's partial
-    /// included. Defaulting it to 0 would let a cache merge clear flags
-    /// nobody cleared, and an edit sends that back.
     flags: Option(ChannelFlags),
-    /// Threads only. Unlike `message_count` this never decrements.
     total_message_sent: Option(Int),
     default_thread_rate_limit_per_user: Option(Int),
-    /// THREAD_CREATE only: a new thread, not one the bot was added to.
     newly_created: Option(Bool),
   )
 }
 
-/// Live values are 0 to 5, 10 to 13, 15 and 16. 14 is hub-only, and 6 to 9
-/// were withdrawn but can still turn up in cached data. A value this build has
-/// no name for fails the decode.
 pub type ChannelType {
   GuildText
   Dm
@@ -97,22 +67,16 @@ pub type ChannelType {
   GuildMedia
 }
 
-/// A value this build has no name for is dropped from `permission_overwrites`,
-/// so it is never applied to the wrong kind of id.
 pub type OverwriteType {
   RoleOverwrite
   MemberOverwrite
 }
 
-/// A value this build has no name for decodes as `None`.
 pub type VideoQualityMode {
   AutoQuality
   FullQuality
 }
 
-/// Minute values, not an ordinal: 60, 1440, 4320, 10080. A value this build
-/// has no name for fails the decode on `ThreadMetadata`, and yields `None` on
-/// `Channel.default_auto_archive_duration` where the field is optional.
 pub type ThreadAutoArchiveDuration {
   OneHour
   OneDay
@@ -120,8 +84,6 @@ pub type ThreadAutoArchiveDuration {
   OneWeek
 }
 
-/// `id` is a role id or a user id, and only `type_` says which. Read it
-/// through `overwrite_target`.
 pub type PermissionOverwrite {
   PermissionOverwrite(
     id: id.OverwriteId,
@@ -134,46 +96,32 @@ pub type PermissionOverwrite {
 pub type ThreadMetadata {
   ThreadMetadata(
     archived: Bool,
-    /// MINUTES.
     auto_archive_duration: ThreadAutoArchiveDuration,
-    /// ISO-8601, when the archive flag last changed.
     archive_timestamp: String,
     locked: Bool,
-    /// Private threads only.
     invitable: Option(Bool),
-    /// Only threads created after 2022-01-09.
     create_timestamp: Option(String),
   )
 }
 
-/// One user's membership of one thread. Mind the collision: `Channel.member`
-/// is a `ThreadMember`, and `ThreadMember.member` is a `GuildMember`.
 pub type ThreadMember {
   ThreadMember(
-    /// The THREAD's id.
     id: Option(id.ChannelId),
     user_id: Option(id.UserId),
     join_timestamp: String,
-    /// Notification settings. Discord names no flags for these.
     flags: Int,
-    /// Only when the request asked for `with_member=true`.
     member: Option(member.GuildMember),
   )
 }
 
-/// The body of the two archived thread listings, which page. `members` holds
-/// only the bot's own membership, and only of the threads it has joined.
 pub type ThreadList {
   ThreadList(
     threads: List(Channel),
     members: List(ThreadMember),
-    /// Another page exists before the oldest thread returned.
     has_more: Bool,
   )
 }
 
-/// The body of `GET /guilds/{id}/threads/active`, which is every active thread
-/// at once. Discord sends no `has_more` here, so there is no page to ask for.
 pub type ActiveThreads {
   ActiveThreads(threads: List(Channel), members: List(ThreadMember))
 }
@@ -182,21 +130,19 @@ pub type ChannelFlags =
   Flags(ChannelFlag)
 
 pub type ChannelFlag {
-  /// A forum or media post pinned to the top of its parent.
   Pinned
-  /// The parent forum requires a tag on every post.
   RequireTag
   HideMediaDownloadOptions
-  /// Every attachment in the channel is treated as a spoiler.
+  ChannelObfuscated
   IsSpoilerChannel
 }
 
-/// Discord's channel-flags table: 1 << 1, 1 << 4, 1 << 15, 1 << 21.
 fn channel_flag_bit(flag: ChannelFlag) -> Int {
   case flag {
     Pinned -> 2
     RequireTag -> 16
     HideMediaDownloadOptions -> 32_768
+    ChannelObfuscated -> 131_072
     IsSpoilerChannel -> 2_097_152
   }
 }
@@ -219,10 +165,6 @@ pub fn without_flag(bits: ChannelFlags, flag: ChannelFlag) -> ChannelFlags {
   flags.clear_bit(bits, channel_flag_bit(flag))
 }
 
-// The type field is the whole answer, so these take it rather than a
-// `Channel`: a THREAD_DELETE payload and an interaction's partial both have
-// one.
-
 pub fn is_thread(type_: ChannelType) -> Bool {
   case type_ {
     AnnouncementThread | PublicThread | PrivateThread -> True
@@ -237,7 +179,6 @@ pub fn is_dm(type_: ChannelType) -> Bool {
   }
 }
 
-/// Voice and stage channels have a text chat too.
 pub fn is_textable(type_: ChannelType) -> Bool {
   case type_ {
     GuildText
@@ -260,7 +201,6 @@ pub fn is_voice(type_: ChannelType) -> Bool {
   }
 }
 
-/// Forums and media channels hold threads only, so they are not textable.
 pub fn is_thread_only(type_: ChannelType) -> Bool {
   case type_ {
     GuildForum | GuildMedia -> True
@@ -268,8 +208,6 @@ pub fn is_thread_only(type_: ChannelType) -> Bool {
   }
 }
 
-/// Who an overwrite applies to. Two cases, because an overwrite whose type
-/// this build has no name for is dropped at decode time.
 pub type OverwriteTarget {
   RoleTarget(id.RoleId)
   MemberTarget(id.UserId)
@@ -394,8 +332,6 @@ pub fn auto_archive_duration_to_json(value: ThreadAutoArchiveDuration) -> Json {
   json.int(auto_archive_duration_to_int(value))
 }
 
-/// An overwrite whose type this build has no name for yields `None`, so
-/// `permission_overwrites` holds only entries it can classify.
 pub fn permission_overwrite_decoder() -> Decoder(Option(PermissionOverwrite)) {
   use id <- decode.field("id", id.decoder())
   use type_ <- decode.field("type", overwrite_type_decoder())
@@ -544,45 +480,22 @@ pub fn active_threads_decoder() -> Decoder(ActiveThreads) {
   decode.success(ActiveThreads(threads:, members:))
 }
 
-/// A point in time to page back from. Three routes here order by an instant
-/// instead of by snowflake, and a snowflake in one of their `before`
-/// parameters is accepted and answers the wrong window, so this is not a
-/// bare string.
 pub opaque type TimeCursor {
   TimeCursor(timestamp: String)
 }
 
-/// When a thread was archived, which is the order the archived listings come
-/// in. Page on with the oldest thread you just read.
 pub fn archived_at(thread: ThreadMetadata) -> TimeCursor {
   TimeCursor(thread.archive_timestamp)
 }
 
-/// An instant of your own, as ISO-8601. Every timestamp Discord sends is
-/// already in this shape.
 pub fn at_time(iso8601: String) -> TimeCursor {
   TimeCursor(iso8601)
 }
 
-/// The wrapped ISO-8601, for building `?before=` where the type lives in
-/// another module.
 pub fn time_cursor_value(cursor: TimeCursor) -> String {
   cursor.timestamp
 }
 
-// -- Bodies for creating and editing channels and threads --------------------
-//
-// The enums here are send-only, so none of them has an unknown tail: a value
-// Discord does not know is a 400, not something to survive. Each holds the
-// values its endpoint accepts and nothing else.
-//
-// `PATCH /channels/{id}` takes two structurally different bodies at one URL,
-// so a guild channel and a thread are two types with an encoder each. On an
-// edit `null` is an instruction, which is what `Field` is for; a create has
-// nothing to clear, so it uses `Option`.
-
-/// What `POST /guilds/{g}/channels` can create. Threads come from the thread
-/// routes and a DM is not a guild channel, so neither is in here.
 pub type CreatableChannelType {
   TextChannel
   VoiceChannel
@@ -593,19 +506,11 @@ pub type CreatableChannelType {
   MediaChannel
 }
 
-/// The only conversion `PATCH /channels/{id}` does: text to announcement and
-/// back, in a guild with the NEWS feature.
 pub type ChannelConversion {
   ToText
   ToAnnouncement
 }
 
-/// One permission overwrite as it goes out.
-///
-/// Opaque because Discord reads `type` to decide what the id means: a role id
-/// under `type: 1` is not an error, it applies the overwrite to whichever
-/// member happens to have that id. The two constructors are the only way in,
-/// so the pair cannot disagree.
 pub opaque type OverwriteBody {
   OverwriteBody(
     id: id.OverwriteId,
@@ -633,10 +538,6 @@ pub fn member_overwrite(user: id.UserId) -> OverwriteBody {
   )
 }
 
-/// An overwrite read off a channel, ready to send back.
-/// `permission_overwrites` replaces the whole array, so an edit that changes
-/// one entry has to send the others back with it, and they arrive as
-/// `PermissionOverwrite`.
 pub fn overwrite_from(overwrite: PermissionOverwrite) -> OverwriteBody {
   OverwriteBody(
     id: overwrite.id,
@@ -646,29 +547,22 @@ pub fn overwrite_from(overwrite: PermissionOverwrite) -> OverwriteBody {
   )
 }
 
-/// The complete allowed set, not an addition to what is already there.
 pub fn allowing(body: OverwriteBody, allow: Permissions) -> OverwriteBody {
   OverwriteBody(..body, allow: allow)
 }
 
-/// The complete denied set. Anything in neither set is inherited.
 pub fn denying(body: OverwriteBody, deny: Permissions) -> OverwriteBody {
   OverwriteBody(..body, deny: deny)
 }
 
-/// The id for the path of `PUT /channels/{c}/permissions/{o}`, so the path and
-/// the body come from the same value.
 pub fn overwrite_id(body: OverwriteBody) -> id.OverwriteId {
   body.id
 }
 
-/// An entry in a `permission_overwrites` array, id included.
 pub fn overwrite_body_to_json(payload: OverwriteBody) -> Json {
   json.object([#("id", id.to_json(payload.id)), ..overwrite_fields(payload)])
 }
 
-/// `PUT /channels/{c}/permissions/{o}`, which carries the id in the path
-/// instead. Replaces the whole overwrite.
 pub fn overwrite_permissions_body(payload: OverwriteBody) -> Body {
   body.json(overwrite_fields(payload))
 }
@@ -676,24 +570,18 @@ pub fn overwrite_permissions_body(payload: OverwriteBody) -> Body {
 fn overwrite_fields(payload: OverwriteBody) -> List(#(String, Json)) {
   [
     #("type", overwrite_type_to_json(payload.type_)),
-    // Both always written: Discord reads a missing bitfield as "0", so leaving
-    // one out clears it rather than keeping what was there.
     #("allow", permissions.to_json(payload.allow)),
     #("deny", permissions.to_json(payload.deny)),
   ]
 }
 
-/// `POST /guilds/{g}/channels`. Only `name` is required.
 pub type CreateChannel {
   CreateChannel(
-    /// 1 to 100 characters.
     name: String,
-    /// Discord defaults this to a text channel.
     type_: Option(CreatableChannelType),
     topic: Option(String),
     bitrate: Option(Int),
     user_limit: Option(Int),
-    /// Seconds.
     rate_limit_per_user: Option(Int),
     position: Option(Int),
     permission_overwrites: Option(List(OverwriteBody)),
@@ -701,10 +589,8 @@ pub type CreateChannel {
     nsfw: Option(Bool),
     rtc_region: Option(String),
     video_quality_mode: Option(VideoQualityMode),
-    /// Minutes.
     default_auto_archive_duration: Option(ThreadAutoArchiveDuration),
     default_thread_rate_limit_per_user: Option(Int),
-    /// Setting either sends `flags` and so decides both bits at once.
     require_tag: Option(Bool),
     hide_media_download_options: Option(Bool),
   )
@@ -768,7 +654,6 @@ pub fn create_channel_body(payload: CreateChannel) -> Body {
   )
 }
 
-/// `PATCH /channels/{id}` for a guild channel. Group DM edits are out of v1.
 pub type EditGuildChannel {
   EditGuildChannel(
     name: Option(String),
@@ -779,17 +664,12 @@ pub type EditGuildChannel {
     rate_limit_per_user: Field(Int),
     bitrate: Field(Int),
     user_limit: Field(Int),
-    /// A list replaces the whole set, never merges. `Null` means no
-    /// overwrites at all. Leaving them alone is `Absent`.
     permission_overwrites: Field(List(OverwriteBody)),
-    /// `Null` moves the channel out of its category.
     parent_id: Field(id.ChannelId),
-    /// `Null` hands region selection back to Discord.
     rtc_region: Field(String),
     video_quality_mode: Field(VideoQualityMode),
     default_auto_archive_duration: Field(ThreadAutoArchiveDuration),
     default_thread_rate_limit_per_user: Option(Int),
-    /// Setting either sends `flags` and so decides both bits at once.
     require_tag: Option(Bool),
     hide_media_download_options: Option(Bool),
   )
@@ -850,27 +730,18 @@ pub fn edit_guild_channel_body(payload: EditGuildChannel) -> Body {
   )
 }
 
-/// Whether this edit touches `name` or `topic`. Discord meters those two at
-/// two per ten minutes and says nothing about it in the headers, so
-/// `edit` asks for the answer and the payload is what
-/// holds it. Clearing the topic counts: it is still a topic edit.
 pub fn edits_name_or_topic(payload: EditGuildChannel) -> Bool {
   payload.name != None || !field.is_absent(payload.topic)
 }
 
-/// `PATCH /channels/{id}` for a thread, which shares the URL with
-/// `EditGuildChannel` and nothing else.
 pub type EditThread {
   EditThread(
     name: Option(String),
     archived: Option(Bool),
     auto_archive_duration: Option(ThreadAutoArchiveDuration),
     locked: Option(Bool),
-    /// Private threads only.
     invitable: Option(Bool),
     rate_limit_per_user: Field(Int),
-    /// PINNED, the whole of what `flags` can say on a thread. A post in a
-    /// forum or media channel only.
     pinned: Option(Bool),
   )
 }
@@ -904,8 +775,6 @@ pub fn edit_thread_body(payload: EditThread) -> Body {
   )
 }
 
-/// `POST /channels/{c}/messages/{m}/threads`. The thread takes the source
-/// message's id, so a message can only ever have one.
 pub type CreateThreadFromMessage {
   CreateThreadFromMessage(
     name: String,
@@ -937,8 +806,6 @@ pub fn create_thread_from_message_body(
   )
 }
 
-/// The three thread types Discord's start-thread endpoints accept. Any other
-/// `ChannelType` sent as `type` is a 400.
 pub type ThreadKind {
   AsPublicThread
   AsPrivateThread
@@ -953,15 +820,11 @@ fn thread_kind_int(kind: ThreadKind) -> Int {
   }
 }
 
-/// `POST /channels/{c}/threads`. `type_` is required rather than optional:
-/// leaving it out gets a private thread today, and Discord has said that
-/// default will change.
 pub type CreateThread {
   CreateThread(
     name: String,
     type_: ThreadKind,
     auto_archive_duration: Option(ThreadAutoArchiveDuration),
-    /// Private threads only.
     invitable: Option(Bool),
     rate_limit_per_user: Option(Int),
   )
@@ -992,7 +855,6 @@ pub fn create_thread_body(payload: CreateThread) -> Body {
   )
 }
 
-/// `Present([])` is an instruction here, so the empty array survives.
 fn overwrites(value: Field(List(OverwriteBody))) -> Field(Json) {
   wire.put_list(value, overwrite_body_to_json)
 }
@@ -1028,8 +890,6 @@ fn conversion_to_json(value: ChannelConversion) -> Json {
   })
 }
 
-/// Only `RequireTag` and `HideMediaDownloadOptions` are settable on a create
-/// or edit, so the request carries them by name and never a `ChannelFlag` list.
 fn settable_flags_field(
   require_tag: Option(Bool),
   hide_media_download_options: Option(Bool),
@@ -1050,7 +910,6 @@ fn settable_flags_field(
   }
 }
 
-/// PINNED on its own, or an empty bitfield to unpin.
 fn pinned_to_json(pinned: Bool) -> Json {
   flags.to_json(case pinned {
     True -> channel_flags(of: [Pinned])
@@ -1058,9 +917,6 @@ fn pinned_to_json(pinned: Bool) -> Json {
   })
 }
 
-// -- Endpoints ---------------------------------------------------------------
-
-/// `GET /channels/{channel.id}`, as Get Channel.
 pub fn get(
   api: api.Api,
   channel: id.ChannelId,
@@ -1068,16 +924,56 @@ pub fn get(
   api.execute(api, get_call(channel))
 }
 
-/// The `Call` for [get], for building the request without sending it.
 pub fn get_call(channel: id.ChannelId) -> Call(Channel) {
   rest.get([seg.lit("channels"), seg.channel(channel)], rest.Decoded(decoder()))
 }
 
-/// `PATCH /channels/{channel.id}`, as Modify Channel, for a guild channel.
-/// Name and topic edits carry an undocumented limit of two per ten minutes and
-/// glyde cannot see inside the body, so `edits_name_or_topic` on the payload
-/// puts the call in that sublimit rather than letting it spend the channel's
-/// whole PATCH budget.
+pub fn member_permissions(
+  api: api.Api,
+  channel: id.ChannelId,
+  user: id.UserId,
+  implicit implicit: Bool,
+) -> Result(permissions.Effective, api.CallFailure) {
+  api.execute(api, member_permissions_call(channel, user, implicit:))
+}
+
+pub fn member_permissions_call(
+  channel: id.ChannelId,
+  user: id.UserId,
+  implicit implicit: Bool,
+) -> Call(permissions.Effective) {
+  permissions_call(channel, [seg.lit("member"), seg.id(user)], implicit)
+}
+
+pub fn role_permissions(
+  api: api.Api,
+  channel: id.ChannelId,
+  role: id.RoleId,
+  implicit implicit: Bool,
+) -> Result(permissions.Effective, api.CallFailure) {
+  api.execute(api, role_permissions_call(channel, role, implicit:))
+}
+
+pub fn role_permissions_call(
+  channel: id.ChannelId,
+  role: id.RoleId,
+  implicit implicit: Bool,
+) -> Call(permissions.Effective) {
+  permissions_call(channel, [seg.lit("role"), seg.id(role)], implicit)
+}
+
+fn permissions_call(
+  channel: id.ChannelId,
+  whose: List(seg.Seg),
+  implicit: Bool,
+) -> Call(permissions.Effective) {
+  rest.get(
+    [seg.lit("channels"), seg.channel(channel), seg.lit("permissions"), ..whose],
+    rest.Decoded(permissions.computed_decoder()),
+  )
+  |> rest.query(query.one("implicit", implicit, query.flag))
+}
+
 pub fn edit(
   api: api.Api,
   channel: id.ChannelId,
@@ -1086,7 +982,6 @@ pub fn edit(
   api.execute(api, edit_call(channel, edit))
 }
 
-/// The `Call` for [edit], for building the request without sending it.
 pub fn edit_call(
   channel: id.ChannelId,
   edit: EditGuildChannel,
@@ -1104,8 +999,6 @@ pub fn edit_call(
   }
 }
 
-/// `PATCH /channels/{channel.id}`, as Modify Channel, for a thread. Same route
-/// as `edit`, different body.
 pub fn edit_thread(
   api: api.Api,
   thread: id.ChannelId,
@@ -1114,7 +1007,6 @@ pub fn edit_thread(
   api.execute(api, edit_thread_call(thread, edit))
 }
 
-/// The `Call` for [edit_thread], for building the request without sending it.
 pub fn edit_thread_call(
   thread: id.ChannelId,
   edit: EditThread,
@@ -1126,15 +1018,12 @@ pub fn edit_thread_call(
       rest.Decoded(decoder()),
     )
 
-  // Name edits share the two-per-ten-minutes sublimit with guild channels.
   case edit.name {
     None -> call
     _ -> rest.split_bucket(call, "name-or-topic")
   }
 }
 
-/// `DELETE /channels/{channel.id}`, as Delete/Close Channel. Closes a DM and
-/// deletes anything else. Answers with the channel it removed, not 204.
 pub fn delete(
   api: api.Api,
   channel: id.ChannelId,
@@ -1142,7 +1031,6 @@ pub fn delete(
   api.execute(api, delete_call(channel))
 }
 
-/// The `Call` for [delete], for building the request without sending it.
 pub fn delete_call(channel: id.ChannelId) -> Call(Channel) {
   rest.delete(
     [seg.lit("channels"), seg.channel(channel)],
@@ -1150,10 +1038,6 @@ pub fn delete_call(channel: id.ChannelId) -> Call(Channel) {
   )
 }
 
-/// `POST /users/@me/channels`, as Create DM. Safe to call again: Discord
-/// returns the existing channel when there is one. Discord also blocks a bot
-/// that opens a lot of DM channels quickly from opening any more, so keep the
-/// channel id rather than reopening before every message.
 pub fn open_dm(
   api: api.Api,
   recipient: id.UserId,
@@ -1161,7 +1045,6 @@ pub fn open_dm(
   api.execute(api, open_dm_call(recipient))
 }
 
-/// The `Call` for [open_dm], for building the request without sending it.
 pub fn open_dm_call(recipient: id.UserId) -> Call(Channel) {
   rest.post(
     [seg.lit("users"), seg.lit("@me"), seg.lit("channels")],
@@ -1170,8 +1053,6 @@ pub fn open_dm_call(recipient: id.UserId) -> Call(Channel) {
   )
 }
 
-/// `POST /channels/{channel.id}/typing`, as Trigger Typing Indicator. Lasts
-/// ten seconds or until the bot posts.
 pub fn typing(
   api: api.Api,
   channel: id.ChannelId,
@@ -1179,7 +1060,6 @@ pub fn typing(
   api.execute(api, typing_call(channel))
 }
 
-/// The `Call` for [typing], for building the request without sending it.
 pub fn typing_call(channel: id.ChannelId) -> Call(Nil) {
   rest.post(
     [seg.lit("channels"), seg.channel(channel), seg.lit("typing")],
@@ -1188,9 +1068,6 @@ pub fn typing_call(channel: id.ChannelId) -> Call(Nil) {
   )
 }
 
-/// `PUT /channels/{channel.id}/permissions/{overwrite.id}`, as Edit Channel
-/// Permissions. The path id and the body's `type` come from the same
-/// `OverwriteBody`, so a role id cannot go out under `type: 1`.
 pub fn set_permission(
   api: api.Api,
   channel: id.ChannelId,
@@ -1199,8 +1076,6 @@ pub fn set_permission(
   api.execute(api, set_permission_call(channel, overwrite))
 }
 
-/// The `Call` for [set_permission], for building the request without sending
-/// it.
 pub fn set_permission_call(
   channel: id.ChannelId,
   overwrite: OverwriteBody,
@@ -1212,8 +1087,6 @@ pub fn set_permission_call(
   )
 }
 
-/// `DELETE /channels/{channel.id}/permissions/{overwrite.id}`, as Delete
-/// Channel Permission.
 pub fn clear_permission(
   api: api.Api,
   channel: id.ChannelId,
@@ -1222,8 +1095,6 @@ pub fn clear_permission(
   api.execute(api, clear_permission_call(channel, overwrite))
 }
 
-/// The `Call` for [clear_permission], for building the request without
-/// sending it.
 pub fn clear_permission_call(
   channel: id.ChannelId,
   overwrite: id.OverwriteId,
@@ -1231,8 +1102,6 @@ pub fn clear_permission_call(
   rest.delete(overwrite_at(channel, overwrite), rest.NoContent(Nil))
 }
 
-/// `POST /channels/{channel.id}/messages/{message.id}/threads`, as Start
-/// Thread From Message.
 pub fn start_thread_from_message(
   api: api.Api,
   channel: id.ChannelId,
@@ -1242,8 +1111,6 @@ pub fn start_thread_from_message(
   api.execute(api, start_thread_from_message_call(channel, message, thread))
 }
 
-/// The `Call` for [start_thread_from_message], for building the request
-/// without sending it.
 pub fn start_thread_from_message_call(
   channel: id.ChannelId,
   message: id.MessageId,
@@ -1262,8 +1129,6 @@ pub fn start_thread_from_message_call(
   )
 }
 
-/// `POST /channels/{channel.id}/threads`, as Start Thread Without Message.
-/// The same path creates a forum or media post, with a different body.
 pub fn start_thread(
   api: api.Api,
   channel: id.ChannelId,
@@ -1272,7 +1137,6 @@ pub fn start_thread(
   api.execute(api, start_thread_call(channel, thread))
 }
 
-/// The `Call` for [start_thread], for building the request without sending it.
 pub fn start_thread_call(
   channel: id.ChannelId,
   thread: CreateThread,
@@ -1284,7 +1148,6 @@ pub fn start_thread_call(
   )
 }
 
-/// `PUT /channels/{thread.id}/thread-members/@me`, as Join Thread.
 pub fn join_thread(
   api: api.Api,
   thread: id.ChannelId,
@@ -1292,7 +1155,6 @@ pub fn join_thread(
   api.execute(api, join_thread_call(thread))
 }
 
-/// The `Call` for [join_thread], for building the request without sending it.
 pub fn join_thread_call(thread: id.ChannelId) -> Call(Nil) {
   rest.put(
     thread_member_at(thread, seg.lit("@me")),
@@ -1301,7 +1163,6 @@ pub fn join_thread_call(thread: id.ChannelId) -> Call(Nil) {
   )
 }
 
-/// `DELETE /channels/{thread.id}/thread-members/@me`, as Leave Thread.
 pub fn leave_thread(
   api: api.Api,
   thread: id.ChannelId,
@@ -1309,12 +1170,10 @@ pub fn leave_thread(
   api.execute(api, leave_thread_call(thread))
 }
 
-/// The `Call` for [leave_thread], for building the request without sending it.
 pub fn leave_thread_call(thread: id.ChannelId) -> Call(Nil) {
   rest.delete(thread_member_at(thread, seg.lit("@me")), rest.NoContent(Nil))
 }
 
-/// `PUT /channels/{thread.id}/thread-members/{user.id}`, as Add Thread Member.
 pub fn add_thread_member(
   api: api.Api,
   thread: id.ChannelId,
@@ -1323,8 +1182,6 @@ pub fn add_thread_member(
   api.execute(api, add_thread_member_call(thread, user))
 }
 
-/// The `Call` for [add_thread_member], for building the request without
-/// sending it.
 pub fn add_thread_member_call(
   thread: id.ChannelId,
   user: id.UserId,
@@ -1336,8 +1193,6 @@ pub fn add_thread_member_call(
   )
 }
 
-/// `DELETE /channels/{thread.id}/thread-members/{user.id}`, as Remove Thread
-/// Member.
 pub fn remove_thread_member(
   api: api.Api,
   thread: id.ChannelId,
@@ -1346,8 +1201,6 @@ pub fn remove_thread_member(
   api.execute(api, remove_thread_member_call(thread, user))
 }
 
-/// The `Call` for [remove_thread_member], for building the request without
-/// sending it.
 pub fn remove_thread_member_call(
   thread: id.ChannelId,
   user: id.UserId,
@@ -1355,8 +1208,6 @@ pub fn remove_thread_member_call(
   rest.delete(thread_member_at(thread, seg.id(user)), rest.NoContent(Nil))
 }
 
-/// `GET /channels/{channel.id}/threads/archived/public`, as List Public
-/// Archived Threads. Newest archive first.
 pub fn public_archived_threads(
   api: api.Api,
   channel: id.ChannelId,
@@ -1366,8 +1217,6 @@ pub fn public_archived_threads(
   api.execute(api, public_archived_threads_call(channel, before:, limit:))
 }
 
-/// The `Call` for [public_archived_threads], for building the request without
-/// sending it.
 pub fn public_archived_threads_call(
   channel: id.ChannelId,
   before before: Option(TimeCursor),
@@ -1376,8 +1225,6 @@ pub fn public_archived_threads_call(
   archived_threads(channel, "public", before, limit)
 }
 
-/// `GET /channels/{channel.id}/threads/archived/private`, as List Private
-/// Archived Threads. Needs MANAGE_THREADS.
 pub fn private_archived_threads(
   api: api.Api,
   channel: id.ChannelId,
@@ -1387,8 +1234,6 @@ pub fn private_archived_threads(
   api.execute(api, private_archived_threads_call(channel, before:, limit:))
 }
 
-/// The `Call` for [private_archived_threads], for building the request
-/// without sending it.
 pub fn private_archived_threads_call(
   channel: id.ChannelId,
   before before: Option(TimeCursor),

@@ -1,13 +1,17 @@
 import gleam/dynamic/decode
-import gleam/http.{type Header}
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import glyde/rest/error.{FieldError, Index, Key}
 import glyde/rest/headers
 import glyde/rest/limiter.{GlobalScope, SharedScope, UserScope}
+import support/outcome.{outcome}
 
-fn read(status: Int, headers: List(Header), body: String) -> error.ApiError {
+fn read(
+  status: Int,
+  headers: List(#(String, String)),
+  body: String,
+) -> error.ApiError {
   error.from_response(status:, headers:, body:)
 }
 
@@ -16,9 +20,6 @@ fn fields_of(body: String) -> List(error.FieldError) {
   fields
 }
 
-// Four real error bodies, verbatim.
-
-/// `_errors` at the root complains about the request, not a field.
 pub fn root_errors_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"_errors\":[{\"code\":\"APPLICATION_COMMAND_TOO_LARGE\",\"message\":\"Command exceeds maximum size (8000)\"}]}}"
@@ -54,7 +55,6 @@ pub fn one_field_test() {
     ]
 }
 
-/// Discord writes an array index as an object key.
 pub fn array_index_as_key_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"activities\":{\"0\":{\"platform\":{\"_errors\":[{\"code\":\"BASE_TYPE_CHOICES\",\"message\":\"Value must be one of ('desktop', 'android', 'ios').\"}]},\"type\":{\"_errors\":[{\"code\":\"BASE_TYPE_CHOICES\",\"message\":\"Value must be one of (0, 1, 2, 3, 4, 5).\"}]}}}}}"
@@ -93,7 +93,6 @@ pub fn nested_object_path_test() {
     ]
 }
 
-/// A path mixing object keys and an array index.
 pub fn deep_mixed_path_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"embed\":{\"fields\":{\"0\":{\"value\":{\"_errors\":[{\"code\":\"BASE_TYPE_REQUIRED\",\"message\":\"This field is required\"}]}}}}}}"
@@ -104,7 +103,6 @@ pub fn deep_mixed_path_test() {
   assert error.path_to_string(only.path) == "embed.fields[0].value"
 }
 
-/// `_errors` is never a path step, so nesting groups does not grow the path.
 pub fn nested_groups_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"form_fields\":{\"label\":{\"_errors\":[{\"_errors\":[{\"code\":\"BASE_TYPE_REQUIRED\",\"message\":\"This field is required\"}]}]}}}}"
@@ -119,7 +117,6 @@ pub fn nested_groups_test() {
     ]
 }
 
-/// A leaf that is a bare string carries no code.
 pub fn bare_string_leaf_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"name\":\"too short\"}}"
@@ -128,7 +125,6 @@ pub fn bare_string_leaf_test() {
     == [FieldError(path: [Key("name")], code: "", message: "too short")]
 }
 
-/// A field whose value is an array is indexed rather than dropped.
 pub fn array_valued_field_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"tags\":[\"too many\",{\"code\":\"X\",\"message\":\"y\"}]}}"
@@ -140,7 +136,6 @@ pub fn array_valued_field_test() {
     ]
 }
 
-/// An `errors` that is not an object must not take the decode down.
 pub fn errors_is_not_an_object_test() {
   let numeric =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":12}"
@@ -157,7 +152,6 @@ pub fn no_errors_key_test() {
   assert fields_of("{\"code\":10008,\"message\":\"Unknown Message\"}") == []
 }
 
-/// The object underneath has no meaningful key order, so glyde sorts by path.
 pub fn fields_come_out_sorted_by_path_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"zeta\":\"z\",\"alpha\":\"a\"}}"
@@ -169,7 +163,6 @@ pub fn fields_come_out_sorted_by_path_test() {
     ]
 }
 
-/// Indices sort as numbers: as strings, "10" would come before "2".
 pub fn indices_sort_numerically_test() {
   let body =
     "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"items\":{\"10\":\"ten\",\"2\":\"two\"}}}"
@@ -189,7 +182,6 @@ fn path_table() -> List(#(List(error.PathSegment), String)) {
     #([Key("embeds"), Index(0), Key("description")], "embeds[0].description"),
     #([Key("a"), Key("b"), Key("c")], "a.b.c"),
     #([Index(1), Index(2)], "[1][2]"),
-    // A key that only looks like a number keeps its meaning.
     #([Key("007")], "007"),
   ]
 }
@@ -201,8 +193,6 @@ pub fn path_to_string_table_test() {
   })
 }
 
-/// A 401 with `code: 0` is one rejected call. A 401 with any other code means
-/// Discord is refusing the token itself.
 pub fn unauthorized_body_test() {
   let body = "{\"message\":\"401: Unauthorized\",\"code\":0}"
   let assert error.Discord(status:, code:, message:, fields:, ..) =
@@ -220,16 +210,12 @@ fn token_fatal_table() -> List(#(Int, Int, Bool)) {
     #(401, 0, False),
     #(401, 50_014, True),
     #(401, 40_001, True),
-    // Any code at all on a 401 that is not the catch-all.
     #(401, 20_012, True),
     #(403, 50_014, True),
     #(403, 10_012, True),
     #(403, 50_013, False),
     #(400, 50_035, False),
     #(404, 10_008, False),
-    // The credential in the path, not the client's. `glyde/webhook` sends
-    // no `Authorization` header at all, so a bot that stopped here would be
-    // stopping over somebody else's dead token.
     #(401, 50_027, False),
     #(401, 10_015, False),
     #(404, 10_062, False),
@@ -258,8 +244,6 @@ fn path_token_table() -> List(#(Int, Bool)) {
   ]
 }
 
-/// The other half of the pair: a webhook or interaction token is gone, which
-/// `is_token_fatal` deliberately answers False for.
 pub fn path_token_dead_table_test() {
   list.each(path_token_table(), fn(row) {
     let #(code, expected) = row
@@ -269,7 +253,6 @@ pub fn path_token_dead_table_test() {
       == #(code, expected)
   })
 
-  // Only a Discord body carries a code, so the other shapes are never this.
   assert error.is_path_token_dead(read(401, [], "not json")) == False
 }
 
@@ -282,11 +265,9 @@ fn class_table() -> List(#(error.ErrorCode, error.CodeClass)) {
     #(error.unknown_message, error.Gone),
     #(error.slowmode_rate_limit, error.ResourceRateLimited),
     #(error.api_resource_overloaded, error.Transient),
-    // Filed under a "Transient" heading once, and never retryable.
     #(error.invalid_form_body, error.BadRequest),
     #(error.too_old_to_bulk_delete, error.BadRequest),
     #(error.automod_blocked, error.Moderation),
-    // The catch-all says nothing, and neither does a code we do not name.
     #(error.general_error, error.UnknownClass),
     #(error.code_from_int(999_999), error.UnknownClass),
   ]
@@ -300,10 +281,6 @@ pub fn classify_table_test() {
   })
 }
 
-/// `ErrorCode` is an open set of ints, so a constant added without a row in
-/// the class table cannot be a compile error. It classifies as `UnknownClass`
-/// instead, which on a 401 reads as the client's own token being dead. The
-/// catch-all is the one code that says nothing on purpose.
 pub fn every_named_code_has_a_class_test() {
   list.each(code_table(), fn(row) {
     let #(code, value) = row
@@ -340,8 +317,6 @@ pub fn rate_limited_test() {
     )
 }
 
-/// Discord drops the fractional part when it is zero, so `retry_after` arrives
-/// as `2` as well as `2.5`.
 pub fn whole_second_retry_after_test() {
   let body = "{\"message\":\"rate limited\",\"retry_after\":2,\"global\":false}"
   let assert error.RateLimited(limit:, ..) = read(429, [], body)
@@ -350,8 +325,6 @@ pub fn whole_second_retry_after_test() {
   assert error.retry_advice(read(429, [], body)) == error.RetryAfter(2.0)
 }
 
-/// A global 429 carries no rate-limit headers, so the body's flag is all there
-/// is to read.
 pub fn global_rate_limit_test() {
   let body =
     "{\"message\":\"You are being rate limited.\",\"retry_after\":0.75,\"global\":true}"
@@ -362,7 +335,6 @@ pub fn global_rate_limit_test() {
   assert limit.bucket == None
 }
 
-/// A resource limit such as slowmode is not the route's bucket.
 pub fn resource_rate_limit_test() {
   let body =
     "{\"message\":\"slow down\",\"retry_after\":5.0,\"global\":false,\"code\":20016}"
@@ -371,8 +343,6 @@ pub fn resource_rate_limit_test() {
   assert limit.code == Some(error.slowmode_rate_limit)
 }
 
-/// A sublimit 429 has a `code` and no `retry_after`, so it reads as an ordinary
-/// error and still spends from the per-IP invalid-request budget.
 pub fn sublimit_429_test() {
   let body =
     "{\"code\":20029,\"message\":\"The write action you are performing on the server has hit the write rate limit\"}"
@@ -382,7 +352,6 @@ pub fn sublimit_429_test() {
   assert status == 429
   assert code == error.guild_write_rate_limit
   assert error.counts_as_invalid_request(subject) == True
-  // No interval came back, so the caller has to back off on its own.
   assert error.retry_advice(subject) == error.RetryWithBackoff
 }
 
@@ -391,8 +360,6 @@ fn scope_table() -> List(#(String, headers.Scope)) {
     #("user", UserScope),
     #("shared", SharedScope),
     #("global", GlobalScope),
-    // A value this build does not name resolves like an absent header, and
-    // this body has no bucket beside it and no `global` flag.
     #("something-new", UserScope),
   ]
 }
@@ -409,8 +376,6 @@ pub fn scope_table_test() {
   })
 }
 
-/// Discord adding a scope name must not switch the body's `global` flag off:
-/// a caller that pauses everything on `is_global` has to pause.
 pub fn an_unnamed_scope_still_reads_the_global_flag_test() {
   let body =
     "{\"message\":\"rate limited\",\"retry_after\":1.5,\"global\":true}"
@@ -421,8 +386,6 @@ pub fn an_unnamed_scope_still_reads_the_global_flag_test() {
   assert error.is_global(limit) == True
 }
 
-/// The header reader and the error reader run one ladder, so no response can
-/// be a route limit to one and a global limit to the other.
 fn agreement_table() -> List(#(List(#(String, String)), String)) {
   let plain = "{\"message\":\"rate limited\",\"retry_after\":1.5}"
   let global =
@@ -431,10 +394,8 @@ fn agreement_table() -> List(#(List(#(String, String)), String)) {
     #([#("x-ratelimit-scope", "user"), #("x-ratelimit-bucket", "h")], plain),
     #([#("x-ratelimit-scope", "shared"), #("x-ratelimit-bucket", "h")], plain),
     #([#("x-ratelimit-scope", "global")], global),
-    // A name neither reader knows leaves the flag and the headers to answer.
     #([#("x-ratelimit-scope", "moon")], global),
     #([#("x-ratelimit-scope", "moon"), #("x-ratelimit-bucket", "h")], plain),
-    // Discord's own mirror of the flag, which only the header reader saw.
     #([#("x-ratelimit-global", "true")], plain),
     #([], global),
     #([#("x-ratelimit-bucket", "h")], plain),
@@ -445,14 +406,12 @@ pub fn both_readers_resolve_a_429_the_same_way_test() {
   list.each(agreement_table(), fn(row) {
     let #(sent, body) = row
     let assert error.RateLimited(limit:, ..) = read(429, sent, body)
-    let assert limiter.Throttled(scope:, ..) = headers.outcome(429, sent, body)
+    let assert limiter.Throttled(scope:, ..) = outcome(429, sent, body)
 
     assert #(sent, limit.scope) == #(sent, scope)
   })
 }
 
-/// A 429 whose body is not Discord's shape is a Cloudflare ban, and retrying
-/// makes it longer.
 pub fn cloudflare_ban_test() {
   let subject = read(429, [#("content-type", "text/html")], "error code: 1015")
 
@@ -483,8 +442,6 @@ pub fn oauth_body_without_description_test() {
     == error.OAuth(status: 400, error: error.InvalidGrant, description: None)
 }
 
-/// A name RFC 6749 does not define still arrives as a value, and still says
-/// nothing about the client's own credentials.
 pub fn an_unknown_oauth_error_keeps_its_name_test() {
   let subject = read(400, [], "{\"error\":\"slow_down\"}")
 
@@ -497,8 +454,6 @@ pub fn an_unknown_oauth_error_keeps_its_name_test() {
   assert error.is_token_fatal(subject) == False
 }
 
-/// `invalid_client` and `invalid_grant` refuse the credentials, not the call,
-/// so retrying with the same ones is the loop this answer exists to stop.
 pub fn oauth_credential_failures_are_token_fatal_test() {
   let fatal = ["invalid_client", "invalid_grant"]
   list.each(fatal, fn(name) {
@@ -516,7 +471,6 @@ fn opaque_table() -> List(#(String, Int, String, String)) {
     #("empty body", 502, "", "text/html"),
     #("an html gateway page", 502, "<html>502 Bad Gateway</html>", "text/html"),
     #("a bare string", 500, "something went wrong", "text/plain"),
-    // Valid JSON, but none of the shapes we know.
     #("json we do not recognise", 400, "{\"detail\":\"nope\"}", ""),
     #("a json array", 400, "[1,2,3]", ""),
   ]
@@ -549,9 +503,7 @@ fn retry_table() -> List(#(Int, Int, error.Retry)) {
     #(400, 530_006, error.RetryWithBackoff),
     #(400, 40_004, error.RetryWithBackoff),
     #(400, 40_006, error.RetryWithBackoff),
-    // A 5xx carrying a Discord body is still a 5xx.
     #(500, 0, error.RetryWithBackoff),
-    // A sublimit 429 decodes as an ordinary error with no interval.
     #(429, 20_016, error.RetryWithBackoff),
   ]
 }
@@ -573,7 +525,6 @@ pub fn opaque_5xx_retries_test() {
   assert error.counts_as_invalid_request(subject) == False
 }
 
-/// The invalid-request budget is per IP and ends in a Cloudflare ban.
 pub fn invalid_request_budget_test() {
   let denied = "{\"code\":50013,\"message\":\"Missing Permissions\"}"
   let limited = "{\"message\":\"rate limited\",\"retry_after\":1.0}"
@@ -583,12 +534,10 @@ pub fn invalid_request_budget_test() {
   assert error.counts_as_invalid_request(read(404, [], denied)) == False
   assert error.counts_as_invalid_request(read(429, [], limited)) == True
 
-  // Somebody else's traffic on a shared resource is not held against us.
   let shared = read(429, [#("x-ratelimit-scope", "shared")], limited)
   assert error.counts_as_invalid_request(shared) == False
 }
 
-/// The stdlib decode error names a path and never the value, so keep the body.
 pub fn malformed_test() {
   let raw = "{\"id\":123}"
   let assert Error(failure) = json.parse(raw, error_decoder())
@@ -646,7 +595,6 @@ pub fn code_table_test() {
   })
 }
 
-/// Discord adds error codes continuously.
 pub fn unknown_code_test() {
   let body = "{\"code\":999999,\"message\":\"Brand new failure\"}"
   let assert error.Discord(code:, ..) = read(400, [], body)
@@ -655,7 +603,6 @@ pub fn unknown_code_test() {
   assert error.code_to_int(code) == 999_999
 }
 
-/// The code is optional in practice even though the docs say otherwise.
 pub fn missing_code_test() {
   let assert error.Discord(code:, message:, ..) =
     read(400, [], "{\"message\":\"no code here\"}")
@@ -664,7 +611,6 @@ pub fn missing_code_test() {
   assert message == "no code here"
 }
 
-/// An adapter hands over whatever casing the server sent.
 pub fn header_case_test() {
   let body = "{\"message\":\"rate limited\",\"retry_after\":1.0}"
   let assert error.RateLimited(limit:, ..) =
@@ -673,8 +619,6 @@ pub fn header_case_test() {
   assert limit.bucket == Some("abc")
 }
 
-/// `describe` is the only rendering of a failure the library ships, so a host
-/// logging one never has to walk the six variants itself.
 pub fn describe_reads_every_variant_test() {
   let said = fn(status, headers, body) {
     error.describe(read(status, headers, body))
@@ -697,7 +641,6 @@ pub fn describe_reads_every_variant_test() {
     )
     == "OAuth refused: invalid_grant, bad code"
 
-  // A Cloudflare ban page: a status and nothing readable behind it.
   assert said(429, [], "<html>go away</html>") == "unreadable 429 from Discord"
 
   assert error.describe(error.not_text(status: 502, headers: [], bytes: 12))

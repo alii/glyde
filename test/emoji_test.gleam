@@ -26,8 +26,6 @@ pub fn decodes_a_custom_partial_test() {
   assert animated == True
 }
 
-/// A guild's own emoji is always custom and always named, so id and name
-/// land as plain values, not wrapped in the partial's Option and sum.
 pub fn decodes_a_full_guild_emoji_test() {
   let assert Ok(full) =
     parse_guild(
@@ -44,7 +42,6 @@ pub fn decodes_a_full_guild_emoji_test() {
   assert full.managed == False
 }
 
-/// The partial shape a guild emoji lowers to for reactions and buttons.
 pub fn as_partial_is_custom_with_the_name_test() {
   let assert Ok(full) =
     parse_guild("{\"id\":\"41771983429993937\",\"name\":\"LUL\"}")
@@ -56,15 +53,12 @@ pub fn as_partial_is_custom_with_the_name_test() {
     )
 }
 
-/// A guild's own list never carries a unicode entry or one whose name has
-/// been lost, so those payloads fail rather than decoding into an odd shape.
 pub fn a_guild_emoji_requires_id_and_name_test() {
   let assert Error(_) = parse_guild("{\"id\":null,\"name\":\"x\"}")
   let assert Error(_) = parse_guild("{\"id\":\"1\",\"name\":null}")
   let assert Error(_) = parse_guild("{\"id\":\"1\"}")
 }
 
-/// An emoji goes unavailable only when the guild loses the boosts for it.
 pub fn available_defaults_to_true_test() {
   let assert Ok(absent) = parse_guild("{\"id\":\"1\",\"name\":\"a\"}")
   assert absent.available == True
@@ -74,9 +68,6 @@ pub fn available_defaults_to_true_test() {
   assert lost.available == False
 }
 
-/// MESSAGE_REACTION_REMOVE_EMOJI sends a null name for a deleted custom
-/// emoji. A null name only ever comes with an id, which is why it is only
-/// nullable on `Custom`.
 pub fn a_null_name_decodes_test() {
   let assert Ok(gone) = parse("{\"id\":\"41771983429993937\",\"name\":null}")
   assert gone
@@ -87,8 +78,6 @@ pub fn a_null_name_decodes_test() {
     )
 }
 
-/// Neither an id nor a name is not a shape Discord sends. Reading it as an
-/// empty unicode emoji keeps the payload it rode in on.
 pub fn neither_an_id_nor_a_name_reads_as_unicode_test() {
   let assert Ok(nothing) = parse("{\"id\":null,\"name\":null}")
   assert nothing == emoji.Unicode("")
@@ -100,8 +89,6 @@ pub fn a_null_roles_array_is_empty_test() {
   assert nulled.roles == []
 }
 
-/// The five guild-only fields are not on the partial, so a button emoji
-/// cannot claim to be managed or to carry an uploader.
 pub fn a_partial_decode_drops_the_guild_fields_test() {
   let assert Ok(partial) =
     parse(
@@ -120,7 +107,6 @@ pub fn constructors_build_the_send_side_partial_test() {
     == emoji.Custom(id: emoji_id, name: Some("LUL"), animated: True)
 }
 
-/// A null id is how Discord tells a standard emoji from a custom one.
 pub fn to_json_writes_a_null_id_for_unicode_test() {
   assert json.to_string(emoji.to_json(emoji.unicode("x")))
     == "{\"id\":null,\"name\":\"x\"}"
@@ -134,7 +120,6 @@ pub fn to_json_omits_animated_when_false_test() {
     == "{\"id\":\"123\",\"name\":\"LUL\",\"animated\":true}"
 }
 
-/// Discord reads a null name as a request to clear it.
 pub fn to_json_omits_a_missing_name_test() {
   let assert Ok(gone) = parse("{\"id\":\"123\",\"name\":null}")
   assert json.to_string(emoji.to_json(gone)) == "{\"id\":\"123\"}"

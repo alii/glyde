@@ -1,6 +1,3 @@
-//// The REST limiter's rules, written from Discord's rate-limit documentation
-//// rather than from the implementation.
-
 import gleam/http
 import gleam/list
 import gleam/option.{None, Some}
@@ -12,19 +9,14 @@ import glyde/rest/limiter.{
 }
 import glyde/rest/route
 import glyde/rest/seg
+import support/outcome.{outcome}
 
-// Discord documents `retry_after` as fractional seconds and then sends a bare
-// integer when the value is whole.
-
-/// Both spellings of a two second wait reach 2000 ms.
 pub fn retry_after_accepts_int_and_float_test() {
   assert headers.seconds_to_ms("2") == Ok(2000)
   assert headers.seconds_to_ms("2.5") == Ok(2500)
   assert headers.seconds_to_ms("2.0") == Ok(2000)
 }
 
-/// The arithmetic is on the decimal text rather than a float, so no value is
-/// off by one.
 pub fn fractional_seconds_are_exact_test() {
   let table = [
     #("0.1", 100),
@@ -42,25 +34,19 @@ pub fn fractional_seconds_are_exact_test() {
   })
 }
 
-/// Rounding is up: waking early costs a 429, waking late costs a millisecond.
 pub fn sub_millisecond_precision_rounds_up_test() {
   assert headers.seconds_to_ms("0.0001") == Ok(1)
   assert headers.seconds_to_ms("1.0005") == Ok(1001)
 }
 
-/// A negative delay is a deadline already passed, not an error.
 pub fn a_negative_delay_clamps_to_zero_test() {
   assert headers.seconds_to_ms("-1") == Ok(0)
   assert headers.seconds_to_ms("-0.5") == Ok(0)
 }
 
-// Never fail a request because a rate-limit header was absent or malformed.
-
-/// A fractional `Retry-After` beside a junk `Remaining` produces a usable
-/// outcome, not a failure.
 pub fn malformed_headers_never_fail_a_request_test() {
   let out =
-    headers.outcome(
+    outcome(
       429,
       [
         #("retry-after", "0.75"),
@@ -74,7 +60,6 @@ pub fn malformed_headers_never_fail_a_request_test() {
   assert retry_after_ms == 750
 }
 
-/// Garbage in any header leaves the reading total and silent.
 pub fn garbage_headers_are_tolerated_test() {
   let junk = [
     #("x-ratelimit-remaining", "potato"),
@@ -84,31 +69,24 @@ pub fn garbage_headers_are_tolerated_test() {
     #("x-ratelimit-scope", "sideways"),
   ]
 
-  // Each status must classify without raising.
   list.each([200, 204, 400, 401, 403, 404, 429, 500, 502], fn(status) {
-    case headers.outcome(status, junk, "") {
+    case outcome(status, junk, "") {
       Learned(_) | Throttled(..) | Rejected(_) | Opaque -> Nil
     }
   })
 }
 
-/// A zero wait would retry straight into the same limit.
 pub fn an_unparseable_retry_after_never_becomes_zero_test() {
   let assert Throttled(retry_after_ms:, ..) =
-    headers.outcome(
-      429,
-      [#("retry-after", "soon"), #("x-ratelimit-bucket", "b")],
-      "",
-    )
+    outcome(429, [#("retry-after", "soon"), #("x-ratelimit-bucket", "b")], "")
 
   assert retry_after_ms > 0
   assert retry_after_ms == headers.fallback_retry_ms
 }
 
-/// An adapter hands over whatever casing the server sent.
 pub fn header_lookup_is_case_insensitive_test() {
   let lower =
-    headers.outcome(
+    outcome(
       200,
       [
         #("x-ratelimit-bucket", "abc"),
@@ -119,7 +97,7 @@ pub fn header_lookup_is_case_insensitive_test() {
       "",
     )
   let mixed =
-    headers.outcome(
+    outcome(
       200,
       [
         #("X-RateLimit-Bucket", "abc"),
@@ -130,7 +108,7 @@ pub fn header_lookup_is_case_insensitive_test() {
       "",
     )
   let shouty =
-    headers.outcome(
+    outcome(
       200,
       [
         #("X-RATELIMIT-BUCKET", "abc"),
@@ -152,10 +130,6 @@ pub fn header_lookup_is_case_insensitive_test() {
     ))
 }
 
-// A shared 429 belongs to somebody else's traffic and must not poison our
-// bucket or our invalid-request budget.
-
-/// Each scope Discord documents is recognised.
 pub fn scope_is_read_from_the_header_test() {
   let table = [
     #("user", UserScope),
@@ -166,7 +140,7 @@ pub fn scope_is_read_from_the_header_test() {
   list.each(table, fn(row) {
     let #(raw, want) = row
     let assert Throttled(scope:, ..) =
-      headers.outcome(
+      outcome(
         429,
         [
           #("x-ratelimit-scope", raw),
@@ -179,11 +153,9 @@ pub fn scope_is_read_from_the_header_test() {
   })
 }
 
-/// Discord's shared-scope example: header and body agree at ~1337 seconds
-/// while `reset-after` describes a healthy bucket 22 minutes earlier.
 pub fn the_documented_shared_example_waits_on_retry_after_test() {
   let assert Throttled(retry_after_ms:, scope:, ..) =
-    headers.outcome(
+    outcome(
       429,
       [
         #("retry-after", "1337"),
@@ -198,10 +170,9 @@ pub fn the_documented_shared_example_waits_on_retry_after_test() {
   assert retry_after_ms == 1_337_000
 }
 
-/// A global 429 carries none of the bucket headers at all.
 pub fn a_global_429_carries_no_bucket_headers_test() {
   let assert Throttled(retry_after_ms:, scope:, bucket:) =
-    headers.outcome(
+    outcome(
       429,
       [
         #("retry-after", "2"),
@@ -216,30 +187,24 @@ pub fn a_global_429_carries_no_bucket_headers_test() {
   assert retry_after_ms == 2000
 }
 
-/// A 429 with none of Discord's rate-limit headers is a Cloudflare block, and
-/// calling it a user limit sends every other bucket into the ban.
 pub fn a_headerless_429_is_not_a_user_limit_test() {
-  let assert Throttled(scope:, ..) = headers.outcome(429, [], "")
+  let assert Throttled(scope:, ..) = outcome(429, [], "")
 
   assert scope == GlobalScope
 }
 
-/// 401 and 403 spend the budget that ends in an IP-wide ban.
 pub fn status_401_and_403_are_reported_as_rejections_test() {
-  assert headers.outcome(401, [], "") == Rejected(limiter.Unauthorized)
-  assert headers.outcome(403, [], "") == Rejected(limiter.Forbidden)
+  assert outcome(401, [], "") == Rejected(limiter.Unauthorized)
+  assert outcome(403, [], "") == Rejected(limiter.Forbidden)
 }
 
-/// Counting a 404 would exhaust the budget on ordinary missing-resource
-/// traffic.
 pub fn a_404_is_not_a_rejection_test() {
-  case headers.outcome(404, [], "") {
+  case outcome(404, [], "") {
     Rejected(_) -> panic as "404 must not count as an invalid request"
     _ -> Nil
   }
 }
 
-/// Nothing is known about a never-seen route, so nothing gates it.
 pub fn a_cold_route_sends_immediately_test() {
   let #(_, out) =
     limiter.step(
@@ -251,7 +216,6 @@ pub fn a_cold_route_sends_immediately_test() {
   assert list.contains(out, Send(Ticket(1)))
 }
 
-/// Until Discord answers there is no way to know the bucket allows two.
 pub fn a_cold_route_probes_with_exactly_one_request_test() {
   let route = messages("111111111111111111")
   let state = limiter.new(limiter.defaults())
@@ -264,8 +228,6 @@ pub fn a_cold_route_probes_with_exactly_one_request_test() {
   assert !list.contains(second, Send(Ticket(2)))
 }
 
-/// The limit belongs to the endpoint shape, and the token appears nowhere in
-/// it.
 pub fn the_bucket_route_string_holds_no_webhook_token_test() {
   let token = "SUPERSECRETWEBHOOKTOKEN"
   let one =
@@ -285,8 +247,6 @@ pub fn the_bucket_route_string_holds_no_webhook_token_test() {
   assert !string.contains(does: route.route_key(one, now_ms: 0), contain: token)
 }
 
-/// Discord makes `webhook_id + webhook_token` the major parameter, so two
-/// tokens are two separate limits.
 pub fn the_major_parameter_separates_two_tokens_test() {
   let one =
     seg.from_path(
@@ -304,7 +264,6 @@ pub fn the_major_parameter_separates_two_tokens_test() {
   assert route.major_key(one) != route.major_key(two)
 }
 
-/// The route key ignores the query string and distinguishes the method.
 pub fn route_keys_ignore_query_and_split_on_method_test() {
   let plain =
     seg.from_path(http.Get, "/channels/111/messages", route.NoSublimit)
@@ -317,8 +276,6 @@ pub fn route_keys_ignore_query_and_split_on_method_test() {
   assert route.key(plain, now_ms: 0) != route.key(posted, now_ms: 0)
 }
 
-/// Distinct top-level resources must not collide, and the major parameter
-/// must separate two channels while a query string does not.
 pub fn cold_start_keys_partition_correctly_test() {
   let keys =
     list.map(
@@ -335,13 +292,9 @@ pub fn cold_start_keys_partition_correctly_test() {
   assert list.length(list.unique(keys)) == 5
 }
 
-// Learning is never gated on `x-ratelimit-bucket`: Discord calls the whole
-// `x-ratelimit-*` family optional and its own global-429 example carries none.
-
-/// A response with counters and no bucket hash still teaches both.
 pub fn learning_is_not_gated_on_the_bucket_header_test() {
   let out =
-    headers.outcome(
+    outcome(
       200,
       [#("x-ratelimit-remaining", "0"), #("x-ratelimit-reset-after", "30")],
       "",
@@ -357,10 +310,8 @@ pub fn learning_is_not_gated_on_the_bucket_header_test() {
   }
 }
 
-/// A default would make an invented value indistinguishable from one Discord
-/// sent.
 pub fn absent_counters_are_absent_not_defaults_test() {
-  assert headers.outcome(200, [#("x-ratelimit-bucket", "h")], "")
+  assert outcome(200, [#("x-ratelimit-bucket", "h")], "")
     == Learned(Counters(
       bucket: Some("h"),
       limit: None,
@@ -369,10 +320,9 @@ pub fn absent_counters_are_absent_not_defaults_test() {
     ))
 }
 
-/// With no readable counter there is nothing to write over what was known.
 pub fn a_response_with_no_counters_teaches_nothing_test() {
-  assert headers.outcome(200, [], "") == Opaque
-  assert headers.outcome(
+  assert outcome(200, [], "") == Opaque
+  assert outcome(
       200,
       [#("x-ratelimit-limit", "potato"), #("x-ratelimit-reset-after", "")],
       "",
@@ -380,8 +330,6 @@ pub fn a_response_with_no_counters_teaches_nothing_test() {
     == Opaque
 }
 
-/// A response with no bucket hash still closes the bucket, so the next call
-/// waits instead of walking into the limit it was just told about.
 pub fn a_bucket_less_response_still_gates_the_next_call_test() {
   let on = messages("111111111111111111")
   let #(state, _) =
@@ -396,7 +344,7 @@ pub fn a_bucket_less_response_still_gates_the_next_call_test() {
       now_ms: 0,
       input: limiter.Settled(
         Ticket(1),
-        headers.outcome(
+        outcome(
           200,
           [#("x-ratelimit-remaining", "0"), #("x-ratelimit-reset-after", "30")],
           "",
@@ -409,8 +357,6 @@ pub fn a_bucket_less_response_still_gates_the_next_call_test() {
   assert list.contains(out, limiter.Wake(29_999))
 }
 
-/// A later response carrying the hash and no counters must leave the count and
-/// the deadline where they stood rather than hand the quota back.
 pub fn a_counter_less_response_does_not_reopen_a_closed_bucket_test() {
   let on = messages("111111111111111111")
   let settled = fn(state, at, ticket, sent) {
@@ -418,7 +364,7 @@ pub fn a_counter_less_response_does_not_reopen_a_closed_bucket_test() {
       limiter.step(
         state,
         now_ms: at,
-        input: limiter.Settled(ticket, headers.outcome(200, sent, "")),
+        input: limiter.Settled(ticket, outcome(200, sent, "")),
       )
     state
   }
@@ -427,8 +373,6 @@ pub fn a_counter_less_response_does_not_reopen_a_closed_bucket_test() {
     state
   }
 
-  // A healthy bucket with two calls out at once, so the second response lands
-  // on a bucket the first has already closed.
   let state = submitted(limiter.new(limiter.defaults()), 0, Ticket(1))
   let state =
     settled(state, 0, Ticket(1), [
@@ -452,13 +396,9 @@ pub fn a_counter_less_response_does_not_reopen_a_closed_bucket_test() {
   assert list.contains(out, limiter.Wake(29_998))
 }
 
-// On a 429 the wait is the longer of the body's `retry_after` and the
-// `Retry-After` header, and never `x-ratelimit-reset-after`.
-
-/// With no other source the module's own fallback stands.
 pub fn reset_after_is_never_a_429_wait_test() {
   let assert Throttled(retry_after_ms:, ..) =
-    headers.outcome(
+    outcome(
       429,
       [
         #("x-ratelimit-bucket", "b"),
@@ -472,8 +412,6 @@ pub fn reset_after_is_never_a_429_wait_test() {
   assert retry_after_ms == headers.fallback_retry_ms
 }
 
-/// The header is the body rounded up, so the longer of the two is safe either
-/// way.
 pub fn the_429_wait_is_the_longer_of_body_and_header_test() {
   let table = [
     #("65", "{\"retry_after\":64.57}", 65_000),
@@ -484,7 +422,7 @@ pub fn the_429_wait_is_the_longer_of_body_and_header_test() {
   list.each(table, fn(row) {
     let #(header, body, want) = row
     let assert Throttled(retry_after_ms:, ..) =
-      headers.outcome(
+      outcome(
         429,
         [#("retry-after", header), #("x-ratelimit-bucket", "b")],
         body,
@@ -493,11 +431,9 @@ pub fn the_429_wait_is_the_longer_of_body_and_header_test() {
   })
 }
 
-/// The body alone carries the true wait, and the `reset-after` beside it is
-/// twenty two minutes short.
 pub fn the_body_alone_still_carries_the_wait_test() {
   let assert Throttled(retry_after_ms:, scope:, ..) =
-    headers.outcome(
+    outcome(
       429,
       [
         #("x-ratelimit-scope", "shared"),

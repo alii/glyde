@@ -1,5 +1,3 @@
-//// Guild roles.
-
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
@@ -15,58 +13,38 @@ import glyde/wire
 
 pub type Role {
   Role(
-    /// The @everyone role carries the guild's own id.
     id: id.RoleId,
     name: String,
-    /// The one colour field. Discord still sends the deprecated `color`, and
-    /// the decoder reads it only to fill this in when `colors` is missing, so
-    /// there is no second number here to disagree with.
     colors: RoleColors,
-    /// Listed separately in the member sidebar.
     hoist: Bool,
-    /// Absent without the ROLE_ICONS feature, null on a role with no icon.
     icon: Option(String),
     unicode_emoji: Option(String),
-    /// Ties are broken by id.
     position: Int,
-    /// Guild-wide. The `permissions` on members and channels are not.
     permissions: permissions.Permissions,
-    /// Owned by an integration, so it cannot be assigned or deleted.
     managed: Bool,
     mentionable: Bool,
-    /// Absent on an ordinary role.
     tags: Option(RoleTags),
     flags: RoleFlags,
   )
 }
 
-/// The three shapes Discord accepts. Anything else is a 400, so three
-/// numbers that can disagree would be three ways to get one. `Gradient` and
-/// `Holographic` need the ENHANCED_ROLE_COLORS feature.
 pub type RoleColors {
   Solid(primary: Int)
   Gradient(primary: Int, secondary: Int)
-  /// Discord accepts one holographic triple and no other, so this carries no
-  /// numbers: `role_colors_to_json` writes them.
   Holographic
 }
 
-// Discord's one holographic triple, from its own role-colours reference.
 const holographic_primary: Int = 11_127_295
 
 const holographic_secondary: Int = 16_759_788
 
 const holographic_tertiary: Int = 16_761_760
 
-/// The three booleans are a present null for true and no key for false, so
-/// they are decoded by presence and not by value.
 pub type RoleTags {
   RoleTags(
-    /// Set on the managed role that belongs to a bot.
     bot_id: Option(id.UserId),
     integration_id: Option(id.IntegrationId),
     subscription_listing_id: Option(id.SubscriptionListingId),
-    /// The guild's booster role.
     premium_subscriber: Bool,
     available_for_purchase: Bool,
     guild_connections: Bool,
@@ -77,7 +55,6 @@ pub type RoleFlags =
   Flags(RoleFlag)
 
 pub type RoleFlag {
-  /// The role can be picked in an onboarding prompt.
   InPrompt
 }
 
@@ -91,8 +68,6 @@ pub fn has_flag(bits: RoleFlags, flag: RoleFlag) -> Bool {
   flags.has_bit(bits, role_flag_bit(flag))
 }
 
-// The colours are the whole answer, so this takes them rather than a `Role`:
-// The body builders below builds a `RoleColors` with no `Role` around it.
 pub fn is_gradient(colors: RoleColors) -> Bool {
   case colors {
     Solid(..) -> False
@@ -103,9 +78,6 @@ pub fn is_gradient(colors: RoleColors) -> Bool {
 pub fn decoder() -> Decoder(Role) {
   use id <- decode.field("id", id.decoder())
   use name <- wire.string_field("name", "")
-  // The deprecated `color`, read only as the fallback below. A present
-  // `"colors": null` has to reach that fallback too, which is why this is an
-  // Option and not a default argument.
   use deprecated_color <- wire.int_field("color", 0)
   use colors <- wire.opt_field("colors", role_colors_decoder())
   use hoist <- wire.flag_field("hoist", False)
@@ -143,10 +115,7 @@ pub fn role_colors_decoder() -> Decoder(RoleColors) {
       && secondary == holographic_secondary
       && tertiary == holographic_tertiary
     -> Holographic
-    // Discord sends no other triple, so one that is not it keeps the two
-    // colours this type can hold.
     Some(secondary), _ -> Gradient(primary:, secondary:)
-    // A tertiary with no secondary is not a shape Discord sends.
     None, _ -> Solid(primary:)
   })
 }
@@ -171,8 +140,6 @@ pub fn role_tags_decoder() -> Decoder(RoleTags) {
   ))
 }
 
-/// Every key, every time: a null clears a colour, and omitting the key keeps
-/// whatever the role already has.
 pub fn role_colors_to_json(colors: RoleColors) -> Json {
   let #(primary, secondary, tertiary) = case colors {
     Solid(primary:) -> #(primary, None, None)
@@ -204,38 +171,23 @@ pub fn role_tags_to_json(tags: RoleTags) -> Json {
   ])
 }
 
-// -- Bodies for /guilds/{g}/roles --------------------------------------------
-
-/// Discord takes the role's colour two ways and reads only one of them, so
-/// stating it twice is a body that contradicts itself. One value, one key.
 pub type RoleColorField {
-  /// The deprecated `color` integer, and still the only colour a guild
-  /// without ENHANCED_ROLE_COLORS can set.
   LegacyColor(Int)
 
-  /// The `colors` object that supersedes it.
   Colors(RoleColors)
 }
 
-/// A role wears an icon or an emoji, never both. An edit setting either one
-/// writes an explicit null over the other, so the body says what it wants
-/// rather than leaning on Discord to clear the loser.
 pub type RoleBadge {
-  /// Needs the ROLE_ICONS guild feature.
   RoleIcon(ImageData)
 
   RoleEmoji(String)
 }
 
-/// `POST /guilds/{g}/roles`. Every field is optional and Discord supplies
-/// defaults: a role created without a name is called "new role".
 pub type CreateRole {
   CreateRole(
-    /// Max 100 characters.
     name: Option(String),
     permissions: Option(Permissions),
     color: Option(RoleColorField),
-    /// Show the role's members in their own section of the member list.
     hoist: Option(Bool),
     badge: Option(RoleBadge),
     mentionable: Option(Bool),
@@ -264,15 +216,12 @@ pub fn create_role_body(payload: CreateRole) -> Body {
   ))
 }
 
-/// `PATCH /guilds/{g}/roles/{r}`. Only the badge accepts null, whatever the
-/// reference page says, so only it takes a `Field`.
 pub type EditRole {
   EditRole(
     name: Option(String),
     permissions: Option(Permissions),
     color: Option(RoleColorField),
     hoist: Option(Bool),
-    /// `Null` leaves the role with no icon and no emoji.
     badge: Field(RoleBadge),
     mentionable: Option(Bool),
   )
@@ -300,12 +249,6 @@ pub fn edit_role_body(payload: EditRole) -> Body {
   ))
 }
 
-/// The keys a create and an edit both write, in the order Discord's reference
-/// lists them. The badge keys arrive already built: the two endpoints
-/// disagree about whether setting one badge nulls the other.
-///
-/// Labelled, because `hoist` and `mentionable` are both `Option(Bool)` and
-/// swapping them at a call site would encode silently.
 fn role_fields(
   name name: Option(String),
   perms perms: Option(Permissions),
@@ -328,8 +271,6 @@ fn role_fields(
   )
 }
 
-/// `color` and `colors`, of which exactly one is ever written. Neither takes
-/// a null: Discord has no way to say "this role has no colour".
 fn color_keys(value: Option(RoleColorField)) -> List(#(String, Field(Json))) {
   case value {
     None -> []
@@ -338,8 +279,6 @@ fn color_keys(value: Option(RoleColorField)) -> List(#(String, Field(Json))) {
   }
 }
 
-/// `icon` and `unicode_emoji` on a create. A new role wears nothing yet, so
-/// the key that is not being set has nothing to clear and stays off the body.
 fn create_badge_keys(value: Option(RoleBadge)) -> List(#(String, Field(Json))) {
   case value {
     None -> []
@@ -348,9 +287,6 @@ fn create_badge_keys(value: Option(RoleBadge)) -> List(#(String, Field(Json))) {
   }
 }
 
-/// `icon` and `unicode_emoji` on an edit. Setting one nulls the other: the
-/// role holds one badge, and an absent key would leave the old one in place.
-/// `Null` clears both, because the badge could be either of them.
 fn edit_badge_keys(value: Field(RoleBadge)) -> List(#(String, Field(Json))) {
   case value {
     Absent -> []

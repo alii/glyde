@@ -1,9 +1,3 @@
-//// Application commands: what a bot registers, as opposed to what a user
-//// invoked. `glyde/interaction` is the other half.
-////
-//// `InteractionContextType` and `ApplicationIntegrationType` are declared at
-//// registration, so they live here rather than in `interaction`.
-
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
@@ -24,62 +18,43 @@ import glyde/wire
 pub type ApplicationCommand {
   ApplicationCommand(
     id: id.CommandId,
-    /// Optional on the wire, defaulting to CHAT_INPUT. A value this build has
-    /// no name for fails the decode.
     type_: ApplicationCommandType,
     application_id: id.ApplicationId,
-    /// Absent for a global command.
     guild_id: Option(id.GuildId),
     name: String,
-    /// Only with `?with_localizations=true`.
     name_localizations: Option(Dict(String, String)),
-    /// The EMPTY STRING for USER and MESSAGE commands, and never null.
     description: String,
     description_localizations: Option(Dict(String, String)),
-    /// CHAT_INPUT only.
     options: List(ApplicationCommandOption),
-    /// `None` is no override. `Some` of the empty set, the string "0", is
-    /// admins only. Collapsing the two exposes or hides a command.
     default_member_permissions: Option(permissions.Permissions),
-    /// Deprecated for `contexts`, and still sent.
     dm_permission: Option(Bool),
     nsfw: Bool,
     integration_types: List(ApplicationIntegrationType),
-    /// `None` is absent or null, which Discord reads as every context.
     contexts: Option(List(InteractionContextType)),
-    /// A snowflake despite the name, bumped on every substantial change.
     version: String,
-    /// Only when the request did not ask for the full dictionaries.
     name_localized: Option(String),
     description_localized: Option(String),
   )
 }
 
-/// A value this build has no name for fails the decode.
 pub type ApplicationCommandType {
   ChatInput
   UserCommand
   MessageCommand
-  /// Activities only.
   PrimaryEntryPoint
 }
 
-/// Where in Discord a command may be used, or was used from. A value this
-/// build has no name for is dropped from `contexts` on decode.
 pub type InteractionContextType {
   GuildContext
   BotDmContext
   PrivateChannelContext
 }
 
-/// How an app was installed. A value this build has no name for is dropped
-/// from `integration_types` on decode.
 pub type ApplicationIntegrationType {
   GuildInstall
   UserInstall
 }
 
-/// A value this build has no name for is dropped from `options` on decode.
 pub type ApplicationCommandOptionType {
   SubCommand
   SubCommandGroup
@@ -94,30 +69,20 @@ pub type ApplicationCommandOptionType {
   AttachmentOption
 }
 
-/// One parameter of a command. Everything an option type does not have goes in
-/// `kind`, so a length bound on an INTEGER does not typecheck.
 pub type ApplicationCommandOption {
   ApplicationCommandOption(
-    /// 1 to 32 characters.
     name: String,
     name_localizations: Option(Dict(String, String)),
-    /// 1 to 100 characters.
     description: String,
     description_localizations: Option(Dict(String, String)),
-    /// Discord answers 50035 unless every required option comes before every
-    /// optional one. `options_to_json` sorts them, so the order they are built
-    /// in does not matter.
     required: Bool,
     kind: OptionKind,
-    /// Only when the request did not ask for the full dictionaries.
     name_localized: Option(String),
     description_localized: Option(String),
   )
 }
 
-/// The option type and the fields that type is allowed to carry, in one tag.
 pub type OptionKind {
-  /// Recursive: a subcommand holds the value-bearing options.
   SubCommandKind(options: List(ApplicationCommandOption))
   SubCommandGroupKind(options: List(ApplicationCommandOption))
   StringKind(
@@ -126,27 +91,20 @@ pub type OptionKind {
     max_length: Option(Int),
   )
   IntegerKind(suggestions: Suggestions(Int), min: Option(Int), max: Option(Int))
-  /// A double, whole bounds included: Discord writes `5` and means `5.0`.
   NumberKind(
     suggestions: Suggestions(Float),
     min: Option(Float),
     max: Option(Float),
   )
-  /// Empty offers every channel type.
   ChannelKind(channel_types: List(channel.ChannelType))
   BooleanKind
   UserKind
   RoleKind
   MentionableKind
-  AttachmentKind
+  AttachmentKind(file_types: List(String))
 }
 
-/// Where a STRING, INTEGER or NUMBER option gets its values from. Discord
-/// answers 50035 to choices beside `autocomplete`, so the two are one tag and
-/// the pair cannot be built. `v` is the option's own value type, so a STRING
-/// option with an integer choice does not typecheck either.
 pub type Suggestions(v) {
-  /// Max 25.
   Choices(List(ApplicationCommandOptionChoice(v)))
   Autocomplete
   NoSuggestions
@@ -160,22 +118,12 @@ pub type ApplicationCommandOptionChoice(v) {
   )
 }
 
-/// A choice's value when the option's type is not known at compile time: an
-/// autocomplete response answers whichever option the user is typing. The
-/// three registered kinds hold the bare `String`, `Int` or `Float` instead.
 pub type ChoiceValue {
   StringChoice(String)
   IntChoice(Int)
   FloatChoice(Float)
 }
 
-/// Any option, with everything its type is allowed to carry in `kind`:
-/// `option(name: "who", description: "d", kind: UserKind)`, or
-/// `SubCommandKind(options:)` for a subcommand, the deepest of the three levels
-/// Discord allows being a group holding subcommands holding values.
-///
-/// Optional, no localizations: Discord's own defaults, not ours. Change any of
-/// them with a record update.
 pub fn option(
   name name: String,
   description description: String,
@@ -193,7 +141,6 @@ pub fn option(
   )
 }
 
-/// A STRING with no suggestions and no length bounds.
 pub fn string_option(
   name name: String,
   description description: String,
@@ -205,7 +152,6 @@ pub fn string_option(
   )
 }
 
-/// An INTEGER with no suggestions and no bounds.
 pub fn integer_option(
   name name: String,
   description description: String,
@@ -217,7 +163,6 @@ pub fn integer_option(
   )
 }
 
-/// A NUMBER with no suggestions and no bounds.
 pub fn number_option(
   name name: String,
   description description: String,
@@ -243,7 +188,6 @@ pub fn user_option(
   option(name, description, UserKind)
 }
 
-/// Offers every channel type. Narrow it with a record update on the kind.
 pub fn channel_option(
   name name: String,
   description description: String,
@@ -258,7 +202,6 @@ pub fn role_option(
   option(name, description, RoleKind)
 }
 
-/// A user or a role, resolved either way.
 pub fn mentionable_option(
   name name: String,
   description description: String,
@@ -270,7 +213,7 @@ pub fn attachment_option(
   name name: String,
   description description: String,
 ) -> ApplicationCommandOption {
-  option(name, description, AttachmentKind)
+  option(name, description, AttachmentKind(file_types: []))
 }
 
 pub fn sub_command(
@@ -429,8 +372,6 @@ pub fn choice_decoder(
   ))
 }
 
-/// An option whose type this build has no name for yields `None`, so `options`
-/// holds only what it can name.
 pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
   use <- decode.recursive
   use declared <- decode.field("type", wire.integer())
@@ -453,6 +394,7 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
         "channel_types",
         channel.channel_type_decoder(),
       )
+      use file_types <- wire.list_field("file_types", decode.string)
       use min_length <- wire.opt_field("min_length", wire.integer())
       use max_length <- wire.opt_field("max_length", wire.integer())
       use autocomplete <- wire.flag_field("autocomplete", False)
@@ -461,10 +403,6 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
         "description_localized",
         decode.string,
       )
-      // Every shared key is read once above and the declared type says which
-      // of them this option keeps. Bounds and choices are read per arm
-      // because their Gleam type follows the option's declared type, so
-      // there is no shared shape to decode once and narrow.
       use kind <- decode.then(case type_ {
         SubCommand -> decode.success(SubCommandKind(options:))
         SubCommandGroup -> decode.success(SubCommandGroupKind(options:))
@@ -489,7 +427,7 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
         UserOption -> decode.success(UserKind)
         RoleOption -> decode.success(RoleKind)
         MentionableOption -> decode.success(MentionableKind)
-        AttachmentOption -> decode.success(AttachmentKind)
+        AttachmentOption -> decode.success(AttachmentKind(file_types:))
       })
       decode.success(
         Some(ApplicationCommandOption(
@@ -507,8 +445,6 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
   }
 }
 
-/// Discord never sends choices beside `autocomplete`, and if it ever did the
-/// choices are the half that carries data, so they win.
 fn suggestions_field(
   value: Decoder(v),
   autocomplete: Bool,
@@ -626,16 +562,12 @@ pub fn option_to_json(option: ApplicationCommandOption) -> Json {
   )
 }
 
-/// An option list as Discord wants it: every required option first, or it
-/// answers 50035. `list.partition` keeps the order inside each group, so a
-/// caller's own ordering survives.
 pub fn options_to_json(options: List(ApplicationCommandOption)) -> Json {
   let #(required, rest) =
     list.partition(options, fn(option) { option.required })
   json.array(list.append(required, rest), option_to_json)
 }
 
-/// The type a kind sends, the way `component.row_child_type` works.
 pub fn option_kind_type(kind: OptionKind) -> ApplicationCommandOptionType {
   case kind {
     SubCommandKind(..) -> SubCommand
@@ -648,12 +580,10 @@ pub fn option_kind_type(kind: OptionKind) -> ApplicationCommandOptionType {
     UserKind -> UserOption
     RoleKind -> RoleOption
     MentionableKind -> MentionableOption
-    AttachmentKind -> AttachmentOption
+    AttachmentKind(..) -> AttachmentOption
   }
 }
 
-/// Only the keys the kind actually has. `autocomplete` is one of them: Discord
-/// takes it on STRING, INTEGER and NUMBER.
 fn kind_entries(kind: OptionKind) -> List(#(String, Field(Json))) {
   case kind {
     SubCommandKind(options:) | SubCommandGroupKind(options:) -> [
@@ -697,11 +627,14 @@ fn kind_entries(kind: OptionKind) -> List(#(String, Field(Json))) {
       ),
     ]
 
-    BooleanKind | UserKind | RoleKind | MentionableKind | AttachmentKind -> []
+    AttachmentKind(file_types:) -> [
+      #("file_types", wire.put_list(wire.opt_list(file_types), json.string)),
+    ]
+
+    BooleanKind | UserKind | RoleKind | MentionableKind -> []
   }
 }
 
-/// One key or the other, never the pair.
 fn suggestion_entries(
   value: Suggestions(v),
   encode: fn(v) -> Json,
@@ -718,7 +651,6 @@ fn suggestion_entries(
   }
 }
 
-/// False is Discord's default, so it is the same key left out.
 fn autocomplete_entry(value: Bool) -> Field(Json) {
   case value {
     True -> wire.put(Present(True), json.bool)
@@ -726,8 +658,6 @@ fn autocomplete_entry(value: Bool) -> Field(Json) {
   }
 }
 
-/// Sorted by locale: `Dict` iteration order is unspecified and these become
-/// request bytes.
 pub fn localizations_to_json(entries: Dict(String, String)) -> Json {
   entries
   |> dict.to_list
@@ -736,57 +666,35 @@ pub fn localizations_to_json(entries: Dict(String, String)) -> Json {
   |> json.object
 }
 
-// -- Bodies for creating and editing commands --------------------------------
-
-/// What both scopes take. The three command types share every field here, and
-/// `kind` holds what only a slash command has.
-///
-/// This is the guild body as it stands. Wrap it in `global` for the two fields
-/// a global command may also carry.
 pub type CreateApplicationCommand {
   CreateApplicationCommand(
     kind: CreateKind,
-    /// 1 to 32 characters, lowercase for a slash command.
     name: String,
-    /// Empty writes no key.
     name_localizations: Dict(String, String),
-    /// `None` leaves Discord's default, which is that everyone can use it.
-    /// `Some(permissions.none())` is admins only.
     default_member_permissions: Option(Permissions),
     nsfw: Bool,
   )
 }
 
-/// A command registered globally. `integration_types` and `contexts` are a 400
-/// on the guild route, so they exist here and nowhere else.
 pub type GlobalCommand {
   GlobalCommand(
     command: CreateApplicationCommand,
-    /// Empty writes no key.
     integration_types: List(ApplicationIntegrationType),
     contexts: List(InteractionContextType),
   )
 }
 
-/// The same command, global, with Discord's defaults for the two fields only
-/// this scope has. Set either with a record update.
 pub fn global(command: CreateApplicationCommand) -> GlobalCommand {
   GlobalCommand(command:, integration_types: [], contexts: [])
 }
 
-/// Which of the three a body registers. A context-menu command with a
-/// description or an option is a 400, so neither is reachable from one.
 pub type CreateKind {
-  /// A slash command.
   AsChatInput(
-    /// 1 to 100 characters.
     description: String,
     description_localizations: Dict(String, String),
     options: List(ApplicationCommandOption),
   )
-  /// Right-click on a user.
   AsUserCommand
-  /// Right-click on a message.
   AsMessageCommand
 }
 
@@ -797,8 +705,6 @@ pub fn new_chat_input(
   chat_input(name:, description:, options: [])
 }
 
-/// The same slash command with its parameters. The encoder puts the required
-/// ones first, so they can be listed in any order.
 pub fn chat_input(
   name name: String,
   description description: String,
@@ -832,7 +738,6 @@ pub fn global_to_json(command: GlobalCommand) -> Json {
   json.object(global_fields(command))
 }
 
-/// The body for `POST /applications/{app}/commands`.
 pub fn global_body(command: GlobalCommand) -> Body {
   body.json(global_fields(command))
 }
@@ -841,19 +746,14 @@ pub fn guild_to_json(command: CreateApplicationCommand) -> Json {
   json.object(guild_fields(command))
 }
 
-/// The body for `POST /applications/{app}/guilds/{guild}/commands`.
 pub fn guild_body(command: CreateApplicationCommand) -> Body {
   body.json(guild_fields(command))
 }
 
-/// The body for `PUT /applications/{app}/commands`, whose payload is a
-/// top-level array. An empty list deletes every global command.
 pub fn bulk_global_body(commands: List(GlobalCommand)) -> Body {
   body.json_array(list.map(commands, global_to_json))
 }
 
-/// The same for `PUT /applications/{app}/guilds/{guild}/commands`, which
-/// empties that guild rather than the application.
 pub fn bulk_guild_body(commands: List(CreateApplicationCommand)) -> Body {
   body.json_array(list.map(commands, guild_to_json))
 }
@@ -900,7 +800,6 @@ fn shared_fields(
   ])
 }
 
-/// The three keys only a slash command may send.
 fn kind_fields(kind: CreateKind) -> List(#(String, Field(Json))) {
   case kind {
     AsChatInput(description:, description_localizations:, options:) -> [
@@ -915,7 +814,6 @@ fn kind_fields(kind: CreateKind) -> List(#(String, Field(Json))) {
   }
 }
 
-/// The wire number, which is the only thing the two context-menu kinds change.
 fn command_type(kind: CreateKind) -> Json {
   command_type_to_json(case kind {
     AsChatInput(..) -> ChatInput
@@ -924,35 +822,22 @@ fn command_type(kind: CreateKind) -> Json {
   })
 }
 
-/// `PATCH /applications/{app}/guilds/{guild}/commands/{cmd}`, and the half a
-/// global edit shares with it. Any field sent overwrites.
-///
-/// `Field` only where null is legal. Discord answers 400 to a null `name`,
-/// `description`, `options` or `nsfw`, so those four stay `Option`.
-/// `Some([])` empties the option list.
 pub type EditApplicationCommand {
   EditApplicationCommand(
     name: Option(String),
     description: Option(String),
     options: Option(List(ApplicationCommandOption)),
     nsfw: Option(Bool),
-    /// `Null` removes every name localisation.
     name_localizations: Field(Dict(String, String)),
     description_localizations: Field(Dict(String, String)),
-    /// `Null` restores the default visibility. `Present(permissions.none())`,
-    /// the string "0", is admins only. Different instructions.
     default_member_permissions: Field(Permissions),
   )
 }
 
-/// `PATCH /applications/{app}/commands/{cmd}`: the shared fields plus the two
-/// the guild route answers 400 to. A null `integration_types` is a 400 too, so
-/// that one is an `Option`.
 pub type EditGlobalCommand {
   EditGlobalCommand(
     command: EditApplicationCommand,
     integration_types: Option(List(ApplicationIntegrationType)),
-    /// `Null` restores all contexts.
     contexts: Field(List(InteractionContextType)),
   )
 }
@@ -969,8 +854,6 @@ pub fn edit() -> EditApplicationCommand {
   )
 }
 
-/// An edit of a global command, touching nothing. Reach the shared fields
-/// through `command`.
 pub fn edit_global() -> EditGlobalCommand {
   EditGlobalCommand(command: edit(), integration_types: None, contexts: Absent)
 }
@@ -1020,7 +903,6 @@ fn localizations(value: Field(Dict(String, String))) -> Field(Json) {
   wire.put(value, localizations_to_json)
 }
 
-/// A create has no null to send, so an empty map is how it says nothing.
 fn created_localizations(entries: Dict(String, String)) -> Field(Json) {
   localizations(case dict.is_empty(entries) {
     True -> Absent
@@ -1036,12 +918,6 @@ fn context_list(value: Field(List(InteractionContextType))) -> Field(Json) {
   wire.put_list(value, context_type_to_json)
 }
 
-// -- Endpoints ---------------------------------------------------------------
-
-/// `GET /applications/{application.id}/commands`. `name` and `description`
-/// arrive either way. `with_localizations` swaps the single `name_localized`
-/// and `description_localized` for the full `name_localizations` and
-/// `description_localizations` maps.
 pub fn get_global_commands(
   api: api.Api,
   application: id.ApplicationId,
@@ -1050,8 +926,6 @@ pub fn get_global_commands(
   api.execute(api, get_global_commands_call(application, with_localizations:))
 }
 
-/// The `Call` for [get_global_commands], for building the request without
-/// sending it.
 pub fn get_global_commands_call(
   application: id.ApplicationId,
   with_localizations with_localizations: Bool,
@@ -1060,8 +934,6 @@ pub fn get_global_commands_call(
   |> rest.query(localizations_param(with_localizations))
 }
 
-/// `POST /applications/{application.id}/commands`. Safe to run on every boot:
-/// Discord answers 200 and updates in place when the name already exists.
 pub fn create_global_command(
   api: api.Api,
   application: id.ApplicationId,
@@ -1070,7 +942,6 @@ pub fn create_global_command(
   api.execute(api, create_global_command_call(application, create))
 }
 
-/// The bare `Call`, for driving `glyde/rest` yourself.
 pub fn create_global_command_call(
   application: id.ApplicationId,
   create: GlobalCommand,
@@ -1090,8 +961,6 @@ pub fn get_global_command(
   api.execute(api, get_global_command_call(application, command_id))
 }
 
-/// The `Call` for [get_global_command], for building the request without
-/// sending it.
 pub fn get_global_command_call(
   application: id.ApplicationId,
   command_id: id.CommandId,
@@ -1099,7 +968,6 @@ pub fn get_global_command_call(
   rest.get(global_one_at(application, command_id), rest.Decoded(decoder()))
 }
 
-/// `PATCH /applications/{application.id}/commands/{id}`.
 pub fn edit_global_command(
   api: api.Api,
   application: id.ApplicationId,
@@ -1109,8 +977,6 @@ pub fn edit_global_command(
   api.execute(api, edit_global_command_call(application, command_id, edit))
 }
 
-/// The `Call` for [edit_global_command], for building the request without
-/// sending it.
 pub fn edit_global_command_call(
   application: id.ApplicationId,
   command_id: id.CommandId,
@@ -1131,8 +997,6 @@ pub fn delete_global_command(
   api.execute(api, delete_global_command_call(application, command_id))
 }
 
-/// The `Call` for [delete_global_command], for building the request without
-/// sending it.
 pub fn delete_global_command_call(
   application: id.ApplicationId,
   command_id: id.CommandId,
@@ -1140,9 +1004,6 @@ pub fn delete_global_command_call(
   rest.delete(global_one_at(application, command_id), rest.NoContent(Nil))
 }
 
-/// `PUT /applications/{application.id}/commands`, replacing the whole set.
-/// Every command type at once: a list holding only slash commands silently
-/// deletes the application's user and message commands.
 pub fn set_global_commands(
   api: api.Api,
   application: id.ApplicationId,
@@ -1151,8 +1012,6 @@ pub fn set_global_commands(
   api.execute(api, set_global_commands_call(application, commands))
 }
 
-/// The `Call` for [set_global_commands], for building the request without
-/// sending it.
 pub fn set_global_commands_call(
   application: id.ApplicationId,
   commands: List(GlobalCommand),
@@ -1176,8 +1035,6 @@ pub fn get_guild_commands(
   )
 }
 
-/// The `Call` for [get_guild_commands], for building the request without
-/// sending it.
 pub fn get_guild_commands_call(
   application: id.ApplicationId,
   guild: id.GuildId,
@@ -1187,8 +1044,6 @@ pub fn get_guild_commands_call(
   |> rest.query(localizations_param(with_localizations))
 }
 
-/// `POST /applications/{application.id}/guilds/{guild.id}/commands`. Appears
-/// immediately, where a global command can take an hour to propagate.
 pub fn create_guild_command(
   api: api.Api,
   application: id.ApplicationId,
@@ -1198,8 +1053,6 @@ pub fn create_guild_command(
   api.execute(api, create_guild_command_call(application, guild, create))
 }
 
-/// The `Call` for [create_guild_command], for building the request without
-/// sending it.
 pub fn create_guild_command_call(
   application: id.ApplicationId,
   guild: id.GuildId,
@@ -1221,8 +1074,6 @@ pub fn get_guild_command(
   api.execute(api, get_guild_command_call(application, guild, command_id))
 }
 
-/// The `Call` for [get_guild_command], for building the request without
-/// sending it.
 pub fn get_guild_command_call(
   application: id.ApplicationId,
   guild: id.GuildId,
@@ -1234,7 +1085,6 @@ pub fn get_guild_command_call(
   )
 }
 
-/// `PATCH /applications/{application.id}/guilds/{guild.id}/commands/{id}`.
 pub fn edit_guild_command(
   api: api.Api,
   application: id.ApplicationId,
@@ -1248,8 +1098,6 @@ pub fn edit_guild_command(
   )
 }
 
-/// The `Call` for [edit_guild_command], for building the request without
-/// sending it.
 pub fn edit_guild_command_call(
   application: id.ApplicationId,
   guild: id.GuildId,
@@ -1272,8 +1120,6 @@ pub fn delete_guild_command(
   api.execute(api, delete_guild_command_call(application, guild, command_id))
 }
 
-/// The `Call` for [delete_guild_command], for building the request without
-/// sending it.
 pub fn delete_guild_command_call(
   application: id.ApplicationId,
   guild: id.GuildId,
@@ -1282,8 +1128,6 @@ pub fn delete_guild_command_call(
   rest.delete(guild_one_at(application, guild, command_id), rest.NoContent(Nil))
 }
 
-/// `PUT /applications/{application.id}/guilds/{guild.id}/commands`, which
-/// replaces every command type this application has in that guild.
 pub fn set_guild_commands(
   api: api.Api,
   application: id.ApplicationId,
@@ -1293,8 +1137,6 @@ pub fn set_guild_commands(
   api.execute(api, set_guild_commands_call(application, guild, commands))
 }
 
-/// The `Call` for [set_guild_commands], for building the request without
-/// sending it.
 pub fn set_guild_commands_call(
   application: id.ApplicationId,
   guild: id.GuildId,
@@ -1322,8 +1164,6 @@ fn global_one_at(
   list.append(global_at(application), [seg.id(command_id)])
 }
 
-/// The guild is the major parameter, not the application, even though the
-/// application id comes first in the path. Discord limits these per guild.
 fn guild_at(application: id.ApplicationId, guild: id.GuildId) -> List(seg.Seg) {
   [
     seg.lit("applications"),

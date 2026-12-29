@@ -11,18 +11,15 @@ pub fn host_of_table_test() {
     ),
     #("wss://gateway.discord.gg/", Ok("gateway.discord.gg")),
     #("wss://gateway.discord.gg/?v=6&encoding=etf", Ok("gateway.discord.gg")),
-    // A URL with a query and no path puts the `?` straight after the host.
     #("wss://gateway.discord.gg?v=6", Ok("gateway.discord.gg")),
     #("wss://h.discord.gg/some/path", Ok("h.discord.gg")),
     #("wss://h.discord.gg#fragment", Ok("h.discord.gg")),
     #("wss://h.discord.gg:443", Ok("h.discord.gg:443")),
     #("https://h.discord.gg/", Ok("h.discord.gg")),
     #("gateway.discord.gg", Ok("gateway.discord.gg")),
-    // Nothing to dial. An empty host would be dialled as `wss:///?v=10`.
     #("wss://", Error(Nil)),
     #("", Error(Nil)),
     #("/nonsense", Error(Nil)),
-    // A URL that already had a scheme on it when the scheme went on again.
     #("wss://wss://gateway.discord.gg", Error(Nil)),
     #("wss://:443", Error(Nil)),
     #("wss://not a host/", Error(Nil)),
@@ -37,8 +34,6 @@ fn occurrences(in text: String, of piece: String) -> Int {
   list.length(string.split(text, piece)) - 1
 }
 
-/// `resume_gateway_url` is a bare host with no path, so the shard supplies
-/// both the `/` and the query. Wrong gives a double slash or two `?`.
 pub fn a_host_takes_a_query_string_cleanly_test() {
   let query = "/?v=10&encoding=json"
   let table = [

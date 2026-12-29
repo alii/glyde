@@ -1,6 +1,3 @@
-//// A whole connection with no network. The transport keeps only what a real
-//// adapter holds: the `Conn` it was handed and the stamps of its timers.
-
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -16,8 +13,6 @@ import glyde/rng
 import glyde/token
 import glyde/websocket/sendcode
 
-/// One thing the driver asked the outside world to do. Timer stamps live in
-/// `Fake.timers`, so firing one goes through the value the adapter was given.
 type Call {
   Dialled(conn: gateway.Conn, host: String, path: String)
   Sent(op: frame.SendOp, text: String)
@@ -35,10 +30,7 @@ type Call {
 
 type Fake {
   Fake(
-    /// Newest first.
     log: List(Call),
-    /// The handles a real adapter would be holding: the socket it opened, the
-    /// timers it has outstanding, and the inflate it has been asked for.
     conn: Option(gateway.Conn),
     timers: List(#(gateway.Timer, gateway.Stamp)),
     inflate: Option(#(gateway.Conn, gateway.Stamp)),
@@ -67,7 +59,6 @@ fn recording() -> client.Transport(Fake) {
     },
     close: fn(fake, code) { did(fake, Shut(sendcode.to_int(code))) },
     drop: fn(fake) { did(fake, Dropped) },
-    // Arming replaces whatever was armed under the same name.
     arm: fn(fake, timer, in_ms, stamp) {
       let fake = did(fake, Armed(timer, in_ms))
       Fake(..fake, timers: list.key_set(fake.timers, timer, stamp))
@@ -108,7 +99,6 @@ const handshake_ms = 30_000
 const identify =
   "{\"op\":2,\"d\":{\"token\":\"tok\",\"properties\":{\"os\":\"test\",\"browser\":\"glyde\",\"device\":\"glyde\"},\"compress\":false,\"large_threshold\":50,\"shard\":[0,1],\"intents\":0}}"
 
-/// The properties are pinned so an IDENTIFY assertion can name them.
 fn conf() -> gateway.Config {
   gateway.Config(
     ..gateway.config(token: token.new("tok"), intents: intents.none()),
@@ -120,8 +110,6 @@ fn conf() -> gateway.Config {
   )
 }
 
-/// `rng.fixed` never advances, so every jittered delay is the bottom of its
-/// range and every expected number is one you can write down.
 fn around(shard: gateway.Shard) -> client.Bot(Fake) {
   client.from_shard(
     shard: gateway.with_rng(shard, rng.fixed(0)),
@@ -145,9 +133,6 @@ fn stored() -> gateway.Session {
   gateway.Session(id: "sess", resume_host: host("resume.discord.gg"), seq: 1337)
 }
 
-// Wire frames. `t` and `s` are explicit nulls on control frames, which is what
-// the production gateway sends.
-
 fn hello() -> String {
   "{\"t\":null,\"s\":null,\"op\":10,\"d\":{\"heartbeat_interval\":41250}}"
 }
@@ -164,38 +149,30 @@ fn dispatch(seq: Int, name: String) -> String {
   <> "\",\"d\":{\"a\":1}}"
 }
 
-/// Everything the driver did, oldest first.
 fn log(bot: client.Bot(Fake)) -> List(Call) {
   list.reverse(client.state(bot).log)
 }
 
-/// Forget what has happened so far, so the next assertion is one call's worth
-/// of work. The handles survive: an adapter does not forget its socket.
 fn afresh(bot: client.Bot(Fake)) -> client.Bot(Fake) {
   client.update(bot, fn(fake) { Fake(..fake, log: []) })
 }
 
-/// The socket the transport was told to open, which is all an adapter has.
 fn socket(bot: client.Bot(Fake)) -> gateway.Conn {
   let assert Some(conn) = client.state(bot).conn
   conn
 }
 
-/// Fire a timer with the stamp the adapter was handed when it armed it.
 fn fire(bot: client.Bot(Fake), timer: gateway.Timer) -> client.Bot(Fake) {
   let assert Ok(stamp) = list.key_find(client.state(bot).timers, timer)
   client.timer_fired(bot, timer, stamp)
 }
 
-/// The timers still outstanding, named so the order is stable.
 fn outstanding(bot: client.Bot(Fake)) -> List(String) {
   client.state(bot).timers
   |> list.map(fn(pair) { string.inspect(pair.0) })
   |> list.sort(string.compare)
 }
 
-/// Dispatch payloads are `Dynamic`, so they are asserted by name and sequence
-/// and dropped from the structural log.
 fn plain(calls: List(Call)) -> List(Call) {
   list.filter(calls, fn(call) {
     case call {
@@ -223,14 +200,11 @@ fn sent(calls: List(Call)) -> List(String) {
   })
 }
 
-/// Started and dialled: the socket is up and waiting for HELLO.
 fn greeting() -> client.Bot(Fake) {
   let bot = fire(client.start(bot()), gateway.Reconnect)
   client.opened(bot, socket(bot))
 }
 
-/// HELLO answered. Under the default `Solo` slots the IDENTIFY has already
-/// gone out, because the driver granted the slot to itself.
 fn identifying() -> client.Bot(Fake) {
   let bot = greeting()
   client.received(bot, socket(bot), hello())
@@ -241,15 +215,12 @@ fn live() -> client.Bot(Fake) {
   client.received(bot, socket(bot), ready())
 }
 
-/// The same boot with a fleet coordinator, so the slot outputs `Solo` absorbs
-/// are visible at the transport.
 fn fleet_greeting() -> client.Bot(Fake) {
   let bot = client.with_slots(bot(), coordinator())
   let bot = fire(client.start(bot), gateway.Reconnect)
   client.opened(bot, socket(bot))
 }
 
-/// The whole handshake as one list, with no socket anywhere.
 pub fn a_whole_connection_reaches_the_transport_test() {
   let bot = client.start(bot())
   let bot = fire(bot, gateway.Reconnect)
@@ -257,26 +228,19 @@ pub fn a_whole_connection_reaches_the_transport_test() {
   let bot = client.received(bot, socket(bot), hello())
   let bot = client.received(bot, socket(bot), ready())
 
-  // `Solo` slots answer the identify request themselves and a `Plaintext`
-  // inflater has no context to reset, so neither reaches the transport.
   assert plain(log(bot))
     == [
-      // Start: nothing is assumed about what a hand-built shard had armed.
       Cancelled(gateway.Heartbeat),
       Cancelled(gateway.Handshake),
       Cancelled(gateway.Commands),
       Armed(gateway.Reconnect, 0),
-      // The dial, one tick later.
       Dialled(gateway.Conn(5), "gateway.discord.gg", "/?v=10&encoding=json"),
       Armed(gateway.Handshake, handshake_ms),
-      // HELLO: the watchdog stops, the first beat is jittered, and the slot
-      // request loops straight back because these are Solo slots.
       Cancelled(gateway.Handshake),
       Armed(gateway.Heartbeat, 0),
       Noted(gateway.AwaitingIdentifySlot),
       Sent(frame.SendIdentify, identify),
       Armed(gateway.Handshake, handshake_ms),
-      // READY.
       Cancelled(gateway.Handshake),
       Cancelled(gateway.Reconnect),
       Cancelled(gateway.Commands),
@@ -292,8 +256,6 @@ pub fn a_whole_connection_reaches_the_transport_test() {
   assert client.is_terminal(bot) == False
 }
 
-/// `discarding` leaves an inert bot, not a crashing one, and the shard still
-/// advances.
 pub fn a_bot_with_no_transport_still_advances_test() {
   let bare =
     client.new(
@@ -305,7 +267,6 @@ pub fn a_bot_with_no_transport_still_advances_test() {
     == gateway.Waiting(gateway.Identify)
 }
 
-/// `new` is the short door onto the same builder.
 pub fn new_is_the_default_config_test() {
   let bare =
     client.new(
@@ -320,8 +281,6 @@ pub fn new_is_the_default_config_test() {
   assert config.api_version == 10
 }
 
-/// An event reaches the handler only after every protocol effect of the same
-/// batch has run, so a handler cannot see a shard mid-transition.
 pub fn events_arrive_after_the_protocol_effects_test() {
   let bot = fleet_greeting()
   let bot = client.received(bot, socket(bot), hello())
@@ -339,8 +298,6 @@ pub fn events_arrive_after_the_protocol_effects_test() {
   assert list.contains(before_the_event, SlotFreed(gateway.Conn(5)))
 }
 
-/// A handler's command goes out in the same turn, after the batch that
-/// produced the event.
 pub fn a_handler_command_goes_out_in_the_same_turn_test() {
   let bot =
     afresh(identifying())
@@ -360,7 +317,6 @@ pub fn a_handler_command_goes_out_in_the_same_turn_test() {
     == [
       "{\"op\":3,\"d\":{\"since\":null,\"activities\":[],\"status\":\"idle\",\"afk\":false}}",
     ]
-  // In this turn, and after the event that asked for it.
   let assert Ok(event_at) =
     index_of(log(bot), fn(call) {
       case call {
@@ -389,7 +345,6 @@ fn index_of(calls: List(Call), match: fn(Call) -> Bool) -> Result(Int, Nil) {
   })
 }
 
-/// Two commands from one handler go out in the order the handler wrote them.
 pub fn handler_commands_keep_their_order_test() {
   let bot =
     afresh(identifying())
@@ -412,7 +367,6 @@ pub fn handler_commands_keep_their_order_test() {
     == [True, False]
 }
 
-/// `collecting` hands the events back without a second mode in the driver.
 pub fn collecting_keeps_every_event_test() {
   let bot =
     client.from_shard(
@@ -445,8 +399,6 @@ fn name_of(event: gateway.Event) -> String {
   }
 }
 
-/// A bot with no recording transport still has to fire timers, and the shard is
-/// the only place its stamps exist.
 fn fire_bare(bot: client.Bot(s), timer: gateway.Timer) -> client.Bot(s) {
   let stamps = gateway.stamps(client.shard(bot))
   let stamp = case timer {
@@ -458,8 +410,6 @@ fn fire_bare(bot: client.Bot(s), timer: gateway.Timer) -> client.Bot(s) {
   client.timer_fired(bot, timer, stamp)
 }
 
-/// A frame from a socket the shard has given up on changes nothing. This is the
-/// guard an adapter defeats by synthesising a `Conn`, so the fake never does.
 pub fn a_frame_from_an_abandoned_socket_is_ignored_test() {
   let bot = afresh(live())
   let after = client.received(bot, gateway.Conn(99), hello())
@@ -469,8 +419,6 @@ pub fn a_frame_from_an_abandoned_socket_is_ignored_test() {
   assert gateway.phase(client.shard(after)) == gateway.phase(client.shard(bot))
 }
 
-/// A timer fire that lost the race with its own cancellation is recognised by
-/// its stamp and dropped.
 pub fn a_timer_fire_that_lost_its_race_is_ignored_test() {
   let bot = afresh(live())
   let after = client.timer_fired(bot, gateway.Heartbeat, gateway.Stamp(0))
@@ -480,21 +428,15 @@ pub fn a_timer_fire_that_lost_its_race_is_ignored_test() {
   assert gateway.phase(client.shard(after)) == gateway.phase(client.shard(bot))
 }
 
-/// The transport reports our own close back, and that report must not start a
-/// second reconnect or double the backoff ladder.
 pub fn the_echo_of_our_own_close_does_not_reconnect_twice_test() {
-  // Two beats with no ACK in between: the shard tears the socket down.
   let bot = fire(live(), gateway.Heartbeat)
   let bot = afresh(fire(bot, gateway.Heartbeat))
 
-  // The transport reports the close on the socket it is still holding.
   let after = client.closed(bot, socket(bot), Some(1006))
   assert log(after)
     == [Noted(gateway.Ignored(gateway.StaleConn(gateway.Conn(5))))]
 }
 
-/// The default. Nobody to take turns with, so the driver answers its own
-/// request and the IDENTIFY goes out in the same call as the HELLO.
 pub fn solo_slots_identify_without_a_coordinator_test() {
   let bot = afresh(greeting())
   let bot = client.received(bot, socket(bot), hello())
@@ -509,7 +451,6 @@ pub fn solo_slots_identify_without_a_coordinator_test() {
     == False
 }
 
-/// Nothing is written until the coordinator answers.
 pub fn fleet_slots_wait_for_the_coordinator_test() {
   let bot = afresh(fleet_greeting())
   let bot = client.received(bot, socket(bot), hello())
@@ -521,7 +462,6 @@ pub fn fleet_slots_wait_for_the_coordinator_test() {
   assert sent(log(bot)) == [identify]
 }
 
-/// READY hands the slot back, so the next shard in the fleet can go.
 pub fn a_fleet_slot_comes_back_on_ready_test() {
   let bot = fleet_greeting()
   let bot = client.received(bot, socket(bot), hello())
@@ -531,8 +471,6 @@ pub fn a_fleet_slot_comes_back_on_ready_test() {
   assert list.contains(log(bot), SlotFreed(gateway.Conn(5)))
 }
 
-/// A grant that arrives for a socket the shard already gave up on is handed
-/// straight back, so the fleet's budget is not held by a dead connection.
 pub fn a_grant_for_a_dead_socket_is_returned_test() {
   let bot = afresh(fleet_greeting())
   let bot = client.slot_granted(bot, gateway.Conn(99))
@@ -548,20 +486,15 @@ fn compressed() -> gateway.Config {
   gateway.Config(..conf(), compression: gateway.ZlibStream)
 }
 
-/// The payload terminator, so the core sees one complete payload. The fake
-/// answers with whatever text the test wants.
 fn one_payload() -> BitArray {
   <<"squashed":utf8, 0x00, 0x00, 0xFF, 0xFF>>
 }
 
-/// A request and a reply, so the buffering path is testable with no zlib.
 pub fn an_inflater_answers_the_core_test() {
   let bot =
     around(gateway.new(config: compressed(), seed: 1))
     |> client.with_inflater(zlib())
   let bot = fire(client.start(bot), gateway.Reconnect)
-  // A zlib stream carries a back-reference dictionary from one payload to the
-  // next, so every connection gets a context of its own.
   assert list.contains(log(bot), ContextReset(gateway.Conn(5)))
 
   let bot = afresh(client.opened(bot, socket(bot)))
@@ -573,7 +506,6 @@ pub fn an_inflater_answers_the_core_test() {
   assert sent(log(bot)) == [identify]
 }
 
-/// The adapter has to ask for the mode the core is expecting.
 pub fn compression_shows_up_in_the_path_test() {
   let bot =
     around(gateway.new(config: compressed(), seed: 1))
@@ -590,9 +522,6 @@ pub fn compression_shows_up_in_the_path_test() {
   )
 }
 
-/// Compression the bot cannot read is not something a builder can reach: the
-/// inflater is the switch, and a config asking for `zlib-stream` with no
-/// context to inflate with is turned back off rather than dialled.
 pub fn compression_without_an_inflater_is_not_constructible_test() {
   let plain = around(gateway.new(config: compressed(), seed: 1))
   assert gateway.shard_config(client.shard(plain)).compression
@@ -602,14 +531,11 @@ pub fn compression_without_an_inflater_is_not_constructible_test() {
   assert gateway.shard_config(client.shard(inflating)).compression
     == gateway.ZlibStream
 
-  // And back: dropping the context drops the mode with it.
   let plain_again = client.with_inflater(inflating, client.Plaintext)
   assert gateway.shard_config(client.shard(plain_again)).compression
     == gateway.NoCompression
 }
 
-/// The mode the bot ends up in is the one it dials with, so a config the
-/// inflater overruled cannot leave `compress=` in the path.
 pub fn a_bot_with_no_inflater_dials_uncompressed_test() {
   let bot = around(gateway.new(config: compressed(), seed: 1))
   let bot = fire(client.start(bot), gateway.Reconnect)
@@ -631,8 +557,6 @@ pub fn a_command_sent_while_live_goes_straight_out_test() {
     ]
 }
 
-/// A command sent before the shard is live waits in the shard, not on the
-/// floor, so a presence set during a reconnect survives it.
 pub fn a_command_sent_too_early_survives_the_handshake_test() {
   let bot = afresh(greeting())
   let bot =
@@ -667,8 +591,6 @@ pub fn a_guild_member_request_is_a_command_like_any_other_test() {
     ]
 }
 
-/// 1000 ends the session on purpose. Nothing is left armed, and nothing later
-/// is acted on.
 pub fn stop_closes_cleanly_and_leaves_nothing_behind_test() {
   let bot = afresh(live())
   let bot = client.stop(bot)
@@ -695,8 +617,6 @@ pub fn a_stopped_bot_ignores_what_comes_after_test() {
   assert log(after) == [Noted(gateway.Ignored(gateway.Terminal))]
 }
 
-/// A persisted session boots straight into a RESUME: the session's own node,
-/// op 6 rather than op 2, and no identify slot.
 pub fn a_bot_built_from_a_session_resumes_test() {
   let bot = around(gateway.resuming(config: conf(), seed: 1, session: stored()))
   let bot = fire(client.start(bot), gateway.Reconnect)
@@ -720,7 +640,6 @@ pub fn a_bot_built_from_a_session_resumes_test() {
     == False
 }
 
-/// What to persist: the value `gateway.resuming` wants back after a restart.
 pub fn the_session_is_readable_for_a_restart_test() {
   assert client.session(live())
     == Some(gateway.Session(
@@ -730,8 +649,6 @@ pub fn the_session_is_readable_for_a_restart_test() {
     ))
 }
 
-/// Two shards seeded the same jitter the same, which is the thundering herd the
-/// jitter exists to break up. `with_seed` is how a fleet avoids it.
 pub fn each_shard_can_have_its_own_jitter_test() {
   let backoff_after_a_failed_dial = fn(seed) {
     let bot =
@@ -752,14 +669,11 @@ pub fn each_shard_can_have_its_own_jitter_test() {
     })
   }
 
-  // Pinned, not just "different": a replay of a production input log has to
-  // reproduce.
   assert backoff_after_a_failed_dial(1) == [886]
   assert backoff_after_a_failed_dial(2) == [625]
   assert backoff_after_a_failed_dial(7) == [614]
 }
 
-/// A raw step stops at the slot request; the driver answers it and carries on.
 pub fn the_pure_core_is_still_underneath_test() {
   let bot = greeting()
   let conn = socket(bot)
@@ -783,16 +697,12 @@ pub fn the_pure_core_is_still_underneath_test() {
     ))
 }
 
-/// State that did not come from the gateway at all: a REST response, a tick of
-/// your own.
 pub fn update_edits_state_from_outside_a_handler_test() {
   let bot =
     client.update(bot(), fn(fake) { Fake(..fake, conn: Some(gateway.Conn(7))) })
   assert client.state(bot).conn == Some(gateway.Conn(7))
 }
 
-/// A heartbeat with no ACK before the next one is a zombie: the socket is torn
-/// down and the ladder starts, and the driver performs all of it.
 pub fn a_zombie_connection_is_torn_down_test() {
   let bot = fire(live(), gateway.Heartbeat)
   let bot = fire(afresh(bot), gateway.Heartbeat)

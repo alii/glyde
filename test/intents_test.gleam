@@ -2,7 +2,6 @@ import gleam/json
 import gleam/list
 import glyde/intents
 
-/// The totals Discord's docs work out, recomputed from the bit table.
 pub fn known_totals_test() {
   assert intents.to_int(intents.none()) == 0
   assert intents.to_int(intents.all()) == 53_608_447
@@ -11,15 +10,12 @@ pub fn known_totals_test() {
 }
 
 pub fn docs_examples_test() {
-  // From the gateway docs: intents 5 is GUILDS | GUILD_MODERATION.
   assert intents.to_int(intents.new([intents.Guilds, intents.GuildModeration]))
     == 5
-  // And 513 is GUILDS | GUILD_MESSAGES.
   assert intents.to_int(intents.new([intents.Guilds, intents.GuildMessages]))
     == 513
 }
 
-/// Bits 17, 18, 19, 22 and 23 are unassigned and sending one earns a 4013 close.
 pub fn no_intent_uses_an_unassigned_bit_test() {
   let unassigned = [17, 18, 19, 22, 23]
   let used = list.map(intents.all_intents(), intents.bit_index)
@@ -28,8 +24,6 @@ pub fn no_intent_uses_an_unassigned_bit_test() {
   })
 }
 
-/// Every other test here survives two intents swapping bits, so pin each one:
-/// the bit number, and the mask that number turns into.
 pub fn every_bit_is_pinned_test() {
   let expected = [
     #(intents.Guilds, 0, 1),
@@ -61,7 +55,6 @@ pub fn every_bit_is_pinned_test() {
     assert intents.to_int(intents.new([intent])) == mask
   })
 
-  // An intent missing from `all_intents` compiles and silently never subscribes.
   assert list.length(intents.all_intents()) == list.length(expected)
   assert intents.all_intents() == list.map(expected, fn(row) { row.0 })
 }
@@ -71,8 +64,6 @@ pub fn every_bit_is_distinct_test() {
   assert list.length(list.unique(bits)) == list.length(bits)
 }
 
-/// `privileged` used to be its own list beside the bit table, so a fourth
-/// privileged intent could be added to one and not the other.
 pub fn privileged_is_a_slice_of_all_intents_test() {
   assert intents.privileged()
     == [intents.GuildMembers, intents.GuildPresences, intents.MessageContent]

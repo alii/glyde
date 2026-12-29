@@ -1,13 +1,3 @@
-//// Gateway dispatch events, decoded.
-////
-//// `decode` is total: an unmodelled name, or a payload that did not fit, comes
-//// back as `Raw` with `d` untouched, so a host's `case` needs no error arm.
-//// `dispatch` is the same decode with the outcome kept apart, which is how
-//// glyde's own schema drift is told from an event it never modelled.
-////
-//// The payload records and their decoders live in `glyde/event/*`, one module
-//// per family. This module is the sum type and the table that routes to them.
-
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode.{type Decoder}
 import gleam/option.{type Option, None, Some}
@@ -29,48 +19,29 @@ import glyde/role
 import glyde/user
 import glyde/voice_state
 
-/// One decoded dispatch.
 pub type Event {
-  /// READY. The handshake reads `session_id` and `resume_gateway_url` out of
-  /// this same `d`, so a decoder bug here cannot cost a session.
   ReadyEvent(ready.Ready)
 
-  /// RESUMED. Replay is finished and everything after this is new. `d` is
-  /// `{"_trace":[…]}`, Discord's own routing breadcrumb.
   ResumedEvent
 
-  /// RATE_LIMITED. A dispatch, not an opcode: it arrives with `"op":0` and
-  /// advances the sequence, so a client switching on `op` never sees it.
   RateLimitedEvent(session.RateLimited)
 
-  /// GUILD_CREATE for a guild that is up. Sent on connect for every guild the
-  /// bot is in, then again whenever it joins one.
   GuildCreateAvailable(guild: guild.Guild)
 
-  /// GUILD_CREATE for a guild that is still down. Two keys, no more.
   GuildCreateUnavailable(id: id.GuildId)
 
   GuildUpdate(guild: guild.Guild)
 
-  /// GUILD_DELETE during a Discord outage. Still the bot's guild, and it
-  /// comes back as a GUILD_CREATE. Do not evict it from a cache.
   GuildUnavailable(id: id.GuildId)
 
-  /// GUILD_DELETE because the bot was kicked or banned, or the guild was
-  /// deleted. This one is permanent.
   GuildRemoved(id: id.GuildId)
 
-  /// `d` is the member object with an extra `guild_id`, which is why the id
-  /// sits beside the member rather than inside it.
   GuildMemberAdd(guild_id: id.GuildId, member: member.GuildMember)
 
   GuildMemberRemove(guild_id: id.GuildId, user: user.User)
 
-  /// A partial member: `deaf`, `mute` and `flags` can be missing despite the
-  /// docs. Privileged behind `GuildMembers`, bar the bot's own member.
   GuildMemberUpdate(guild_id: id.GuildId, member: member.GuildMember)
 
-  /// The answer to REQUEST_GUILD_MEMBERS, at most 1000 members per chunk.
   GuildMembersChunk(guilds.MembersChunk)
 
   GuildRoleCreate(guild_id: id.GuildId, role: role.Role)
@@ -79,13 +50,10 @@ pub type Event {
 
   GuildRoleDelete(guild_id: id.GuildId, role_id: id.RoleId)
 
-  /// Needs `GuildModeration` plus either BAN_MEMBERS or VIEW_AUDIT_LOG.
   GuildBanAdd(guild_id: id.GuildId, user: user.User)
 
   GuildBanRemove(guild_id: id.GuildId, user: user.User)
 
-  /// `emojis` is the guild's whole list, never a delta. Replace, do not merge:
-  /// a deleted emoji is only ever signalled by its absence here.
   GuildEmojisUpdate(guild_id: id.GuildId, emojis: List(emoji.GuildEmoji))
 
   ChannelCreate(channel: channel.Channel)
@@ -94,22 +62,16 @@ pub type Event {
 
   ChannelDelete(channel: channel.Channel)
 
-  /// `last_pin_timestamp` is ISO-8601, and `None` once the last pin is
-  /// removed. The event does not say which message was pinned.
   ChannelPinsUpdate(
     guild_id: Option(id.GuildId),
     channel_id: id.ChannelId,
     last_pin_timestamp: Option(String),
   )
 
-  /// `channel` carries `newly_created`, which tells a thread opened on a brand
-  /// new message from one opened on an old one.
   ThreadCreate(channel: channel.Channel)
 
   ThreadUpdate(channel: channel.Channel)
 
-  /// Four keys and no more. It looks like a channel and is not one, and the
-  /// channel decoder would accept it: a channel needs only `id` and `type`.
   ThreadDelete(
     id: id.ChannelId,
     guild_id: id.GuildId,
@@ -117,12 +79,22 @@ pub type Event {
     type_: channel.ChannelType,
   )
 
-  /// Without `MessageContent`, `content`, `embeds`, `attachments` and
-  /// `components` are empty unless the message mentions the bot or is a DM.
+  ThreadListSync(channels.ThreadListSync)
+
+  ThreadMembersUpdate(channels.ThreadMembersUpdate)
+
+  InviteCreate(channels.InviteCreated)
+
+  InviteDelete(
+    code: String,
+    channel_id: id.ChannelId,
+    guild_id: Option(id.GuildId),
+  )
+
+  WebhooksUpdate(guild_id: id.GuildId, channel_id: id.ChannelId)
+
   MessageCreate(message: message.Message)
 
-  /// Not a `Message`. Discord sends only what changed, so everything but `id`
-  /// and `channel_id` is optional: an embed-only edit has no author.
   MessageUpdate(message: message.MessageUpdate)
 
   MessageDelete(
@@ -131,8 +103,6 @@ pub type Event {
     guild_id: Option(id.GuildId),
   )
 
-  /// Guild channels only. Discord does not list this one under
-  /// DIRECT_MESSAGES, so a DM bot relying on it to clean up never gets it.
   MessageDeleteBulk(
     ids: List(id.MessageId),
     channel_id: id.ChannelId,
@@ -141,17 +111,14 @@ pub type Event {
 
   MessageReactionAdd(messages.ReactionAdd)
 
-  /// Not a mirror of the add. See `messages.ReactionRemove`.
   MessageReactionRemove(messages.ReactionRemove)
 
-  /// Every reaction on the message is gone.
   MessageReactionRemoveAll(
     channel_id: id.ChannelId,
     message_id: id.MessageId,
     guild_id: Option(id.GuildId),
   )
 
-  /// Every reaction of one emoji is gone.
   MessageReactionRemoveEmoji(
     channel_id: id.ChannelId,
     message_id: id.MessageId,
@@ -159,49 +126,49 @@ pub type Event {
     emoji: emoji.Emoji,
   )
 
-  /// Ungated: a bot with no intents still gets every interaction.
+  MessagePollVoteAdd(messages.PollVote)
+
+  MessagePollVoteRemove(messages.PollVote)
+
   InteractionCreate(interaction: interaction.Interaction)
 
   TypingStartEvent(presence.TypingStart)
 
-  /// The bot's own user changed. Not sent for anyone else.
   UserUpdate(user: user.User)
 
-  /// A null `channel_id` on the state means the user left voice, and there is
-  /// no separate event for that. `voice_state.has_left` asks it directly.
   VoiceStateUpdate(voice_state.VoiceState)
 
-  /// `endpoint` is `None` when the voice server went away. Disconnect and wait
-  /// for the next one. Reconnecting to nothing loops.
   VoiceServerUpdate(
     token: String,
     guild_id: id.GuildId,
     endpoint: Option(String),
   )
 
-  /// A dispatch glyde did not model, or one whose `d` did not fit, with `d`
-  /// intact. `is_modelled` tells those apart; `dispatch` gives the errors.
+  VoiceChannelStatusUpdate(
+    channel_id: id.ChannelId,
+    guild_id: id.GuildId,
+    status: Option(String),
+  )
+
+  VoiceChannelStartTimeUpdate(
+    channel_id: id.ChannelId,
+    guild_id: id.GuildId,
+    started: Option(Int),
+  )
+
   Raw(name: String, data: Dynamic)
 }
 
 pub type Dispatch {
-  Dispatch(
-    name: String,
-    /// `d` exactly as it arrived, the hatch for anything glyde does not model.
-    data: Dynamic,
-    outcome: Outcome,
-  )
+  Dispatch(name: String, data: Dynamic, outcome: Outcome)
 }
 
-/// The three things one dispatch can be. `Malformed` is a glyde bug or a
-/// Discord schema change: report it. `Unmodelled` is ordinary.
 pub type Outcome {
   Decoded(Event)
   Unmodelled
   Malformed(errors: List(decode.DecodeError))
 }
 
-/// Decode one dispatch. Total.
 pub fn decode(name: String, data: Dynamic) -> Event {
   case dispatch(name, data).outcome {
     Decoded(event) -> event
@@ -209,8 +176,6 @@ pub fn decode(name: String, data: Dynamic) -> Event {
   }
 }
 
-/// Decode one dispatch, keeping `d` and saying which of the three happened.
-/// Total.
 pub fn dispatch(name: String, data: Dynamic) -> Dispatch {
   case decoder_for(name) {
     None -> Dispatch(name:, data:, outcome: Unmodelled)
@@ -222,14 +187,10 @@ pub fn dispatch(name: String, data: Dynamic) -> Dispatch {
   }
 }
 
-/// The question to ask about a `Raw`: an unmodelled name is ordinary, a
-/// modelled one that came back `Raw` is a payload that did not fit.
 pub fn is_modelled(name: String) -> Bool {
   option.is_some(decoder_for(name))
 }
 
-/// The wire `t` an event came from. The inverse of `decoder_for`'s table: a
-/// name added to one and not the other silently drops an event.
 pub fn name(event: Event) -> String {
   case event {
     ReadyEvent(_) -> "READY"
@@ -255,6 +216,11 @@ pub fn name(event: Event) -> String {
     ThreadCreate(_) -> "THREAD_CREATE"
     ThreadUpdate(_) -> "THREAD_UPDATE"
     ThreadDelete(..) -> "THREAD_DELETE"
+    ThreadListSync(_) -> "THREAD_LIST_SYNC"
+    ThreadMembersUpdate(_) -> "THREAD_MEMBERS_UPDATE"
+    InviteCreate(_) -> "INVITE_CREATE"
+    InviteDelete(..) -> "INVITE_DELETE"
+    WebhooksUpdate(..) -> "WEBHOOKS_UPDATE"
     MessageCreate(_) -> "MESSAGE_CREATE"
     MessageUpdate(_) -> "MESSAGE_UPDATE"
     MessageDelete(..) -> "MESSAGE_DELETE"
@@ -263,21 +229,22 @@ pub fn name(event: Event) -> String {
     MessageReactionRemove(_) -> "MESSAGE_REACTION_REMOVE"
     MessageReactionRemoveAll(..) -> "MESSAGE_REACTION_REMOVE_ALL"
     MessageReactionRemoveEmoji(..) -> "MESSAGE_REACTION_REMOVE_EMOJI"
+    MessagePollVoteAdd(_) -> "MESSAGE_POLL_VOTE_ADD"
+    MessagePollVoteRemove(_) -> "MESSAGE_POLL_VOTE_REMOVE"
     InteractionCreate(_) -> "INTERACTION_CREATE"
     TypingStartEvent(_) -> "TYPING_START"
     UserUpdate(_) -> "USER_UPDATE"
     VoiceStateUpdate(_) -> "VOICE_STATE_UPDATE"
     VoiceServerUpdate(..) -> "VOICE_SERVER_UPDATE"
+    VoiceChannelStatusUpdate(..) -> "VOICE_CHANNEL_STATUS_UPDATE"
+    VoiceChannelStartTimeUpdate(..) -> "VOICE_CHANNEL_START_TIME_UPDATE"
     Raw(wire_name, _) -> wire_name
   }
 }
 
-/// The one table. Adding an event is one line here plus one in `name`. A
-/// family decoder returns its own record to map, or takes the constructor.
 fn decoder_for(name: String) -> Option(Decoder(Event)) {
   case name {
     "READY" -> Some(decode.map(ready.decoder(), ReadyEvent))
-    // `d` is a routing breadcrumb with nothing a host can use.
     "RESUMED" -> Some(decode.success(ResumedEvent))
     "RATE_LIMITED" ->
       Some(decode.map(session.rate_limited_decoder(), RateLimitedEvent))
@@ -319,6 +286,19 @@ fn decoder_for(name: String) -> Option(Decoder(Event)) {
     "THREAD_UPDATE" -> Some(decode.map(channel.decoder(), ThreadUpdate))
     "THREAD_DELETE" -> Some(channels.thread_delete_decoder(ThreadDelete))
 
+    "THREAD_LIST_SYNC" ->
+      Some(decode.map(channels.thread_list_sync_decoder(), ThreadListSync))
+    "THREAD_MEMBERS_UPDATE" ->
+      Some(decode.map(
+        channels.thread_members_update_decoder(),
+        ThreadMembersUpdate,
+      ))
+
+    "INVITE_CREATE" ->
+      Some(decode.map(channels.invite_create_decoder(), InviteCreate))
+    "INVITE_DELETE" -> Some(channels.invite_delete_decoder(InviteDelete))
+    "WEBHOOKS_UPDATE" -> Some(channels.webhooks_update_decoder(WebhooksUpdate))
+
     "MESSAGE_CREATE" -> Some(decode.map(message.decoder(), MessageCreate))
     "MESSAGE_UPDATE" ->
       Some(decode.map(message.update_decoder(), MessageUpdate))
@@ -335,6 +315,11 @@ fn decoder_for(name: String) -> Option(Decoder(Event)) {
     "MESSAGE_REACTION_REMOVE_EMOJI" ->
       Some(messages.reaction_remove_emoji_decoder(MessageReactionRemoveEmoji))
 
+    "MESSAGE_POLL_VOTE_ADD" ->
+      Some(decode.map(messages.poll_vote_decoder(), MessagePollVoteAdd))
+    "MESSAGE_POLL_VOTE_REMOVE" ->
+      Some(decode.map(messages.poll_vote_decoder(), MessagePollVoteRemove))
+
     "INTERACTION_CREATE" ->
       Some(decode.map(interaction.decoder(), InteractionCreate))
     "TYPING_START" ->
@@ -344,6 +329,10 @@ fn decoder_for(name: String) -> Option(Decoder(Event)) {
       Some(decode.map(voice_state.decoder(), VoiceStateUpdate))
     "VOICE_SERVER_UPDATE" ->
       Some(voice.server_update_decoder(VoiceServerUpdate))
+    "VOICE_CHANNEL_STATUS_UPDATE" ->
+      Some(voice.channel_status_decoder(VoiceChannelStatusUpdate))
+    "VOICE_CHANNEL_START_TIME_UPDATE" ->
+      Some(voice.channel_start_time_decoder(VoiceChannelStartTimeUpdate))
 
     _ -> None
   }
