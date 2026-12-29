@@ -13,11 +13,8 @@ const multipart_type = "multipart/form-data"
 
 pub type Body {
   NoBody
-
   Form(payload: List(#(String, Json)), files: List(File))
-
   Finished(payload: Json, files: List(File))
-
   JsonArray(items: List(Json))
 }
 
