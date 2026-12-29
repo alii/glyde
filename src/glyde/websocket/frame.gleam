@@ -17,7 +17,6 @@ pub type Opcode {
   Close
   Ping
   Pong
-  Reserved(code: Int)
 }
 
 pub type Sendable {
@@ -96,7 +95,11 @@ pub fn decode(bytes: BitArray) -> Decoded {
       case length_of(int.bitwise_and(second, 0x7F), rest) {
         NeedMore -> Incomplete
         TooLarge -> Invalid(PayloadTooLarge)
-        Length(length:, body:) -> body_of(fin, opcode, length, body)
+        Length(length:, body:) ->
+          case opcode {
+            Ok(opcode) -> body_of(fin, opcode, length, body)
+            Error(code) -> Invalid(ReservedOpcode(code:))
+          }
       }
     }
 
@@ -224,7 +227,6 @@ pub fn opcode_to_int(opcode: Opcode) -> Int {
     Close -> 8
     Ping -> 9
     Pong -> 10
-    Reserved(code) -> code
   }
 }
 
@@ -238,15 +240,15 @@ fn sendable_to_int(kind: Sendable) -> Int {
   }
 }
 
-pub fn opcode_from_int(code: Int) -> Opcode {
+pub fn opcode_from_int(code: Int) -> Result(Opcode, Int) {
   case code {
-    0 -> Continuation
-    1 -> Text
-    2 -> Binary
-    8 -> Close
-    9 -> Ping
-    10 -> Pong
-    other -> Reserved(code: other)
+    0 -> Ok(Continuation)
+    1 -> Ok(Text)
+    2 -> Ok(Binary)
+    8 -> Ok(Close)
+    9 -> Ok(Ping)
+    10 -> Ok(Pong)
+    reserved -> Error(reserved)
   }
 }
 
@@ -347,8 +349,6 @@ pub fn take(assembly: Assembly, frame: Frame) -> Taken {
     Ping -> Whole(PingMessage(frame.payload), assembly)
     Pong -> Whole(PongMessage(frame.payload), assembly)
     Close -> Whole(CloseMessage(close_body(frame.payload)), assembly)
-
-    Reserved(code) -> Broken(ReservedOpcode(code))
 
     Continuation ->
       case assembly {

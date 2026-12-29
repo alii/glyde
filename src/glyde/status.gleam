@@ -20,7 +20,8 @@ pub type Status {
 pub fn printing(status: Status) -> Nil {
   case status {
     Sent(_) | Note(_) | Paced(_) | Undecodable(..) -> Nil
-    _ -> io.println_error("glyde: " <> describe(status))
+    Connecting(..) | Reconnecting(..) | Halted(..) ->
+      io.println_error("glyde: " <> describe(status))
   }
 }
 

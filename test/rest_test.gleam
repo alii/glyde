@@ -383,15 +383,14 @@ pub fn no_content_skips_decoding_test() {
 }
 
 pub fn an_empty_body_on_a_decoding_call_is_malformed_test() {
-  let assert Error(error.Malformed(error.DecodeFailure(raw:, ..))) =
+  let assert Error(error.Malformed(raw:, ..)) =
     rest.response(create_message(), status: 204, headers: [], body: <<>>)
   assert raw == ""
 }
 
 pub fn a_2xx_of_the_wrong_shape_is_malformed_test() {
   let payload = "{\"code\":50013,\"message\":\"Missing Permissions\"}"
-  let assert Error(error.Malformed(error.DecodeFailure(raw:, ..))) =
-    answer(200, payload)
+  let assert Error(error.Malformed(raw:, ..)) = answer(200, payload)
   assert raw == payload
 }
 

@@ -1333,7 +1333,13 @@ pub fn undecodable_frames_never_close_the_connection_test() {
 pub fn an_unknown_opcode_is_noted_and_survived_test() {
   let Step(shard: after, outputs:) = frame(live(), "{\"op\":99,\"d\":{}}")
   assert outputs
-    == [Note(gateway.UndecodableFrame(gateway.UnknownOpcode(op: 99)))]
+    == [
+      Note(
+        gateway.UndecodableFrame(
+          gateway.FrameUnreadable(gateway_frame.UnknownOpcode(op: 99)),
+        ),
+      ),
+    ]
   assert phase(after) == phase(live())
 }
 

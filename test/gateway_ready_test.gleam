@@ -82,7 +82,7 @@ fn captured_ready() -> String {
 }
 
 fn ready_of(body: String) -> Result(ready.ReadyPayload, ready.ReadyRejected) {
-  let assert frame.Dispatch(data:, ..) =
+  let assert Ok(frame.Dispatch(data:, ..)) =
     frame.parse("{\"t\":\"READY\",\"s\":1,\"op\":0,\"d\":" <> body <> "}")
   ready.read(data)
 }

@@ -137,7 +137,7 @@ pub fn decoder() -> Decoder(User) {
   use banner <- wire.opt_field("banner", decode.string)
   use accent_color <- wire.opt_field("accent_color", wire.integer())
   use public_flags <- wire.opt_field("public_flags", flags.decoder())
-  use avatar_decoration <- wire.soft_field(
+  use avatar_decoration <- wire.opt_field(
     "avatar_decoration_data",
     avatar_decoration_decoder(),
   )

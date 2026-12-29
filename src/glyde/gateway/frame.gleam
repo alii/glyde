@@ -41,20 +41,20 @@ pub fn opcode_to_int(op: Opcode) -> Int {
   }
 }
 
-pub fn opcode_from_int(value: Int) -> Option(Opcode) {
+pub fn opcode_from_int(value: Int) -> Result(Opcode, Int) {
   case value {
-    0 -> Some(OpDispatch)
-    1 -> Some(OpHeartbeat)
-    2 -> Some(OpIdentify)
-    3 -> Some(OpPresenceUpdate)
-    4 -> Some(OpVoiceStateUpdate)
-    6 -> Some(OpResume)
-    7 -> Some(OpReconnect)
-    8 -> Some(OpRequestGuildMembers)
-    9 -> Some(OpInvalidSession)
-    10 -> Some(OpHello)
-    11 -> Some(OpHeartbeatAck)
-    _ -> None
+    0 -> Ok(OpDispatch)
+    1 -> Ok(OpHeartbeat)
+    2 -> Ok(OpIdentify)
+    3 -> Ok(OpPresenceUpdate)
+    4 -> Ok(OpVoiceStateUpdate)
+    6 -> Ok(OpResume)
+    7 -> Ok(OpReconnect)
+    8 -> Ok(OpRequestGuildMembers)
+    9 -> Ok(OpInvalidSession)
+    10 -> Ok(OpHello)
+    11 -> Ok(OpHeartbeatAck)
+    unknown -> Error(unknown)
   }
 }
 
@@ -85,11 +85,10 @@ pub type Inbound {
   InvalidSession(resumable: Bool)
   Hello(interval: HeartbeatInterval)
   HeartbeatAck
-  UnknownOp(op: Int)
-  Undecodable(reason: Unreadable)
 }
 
 pub type Unreadable {
+  UnknownOpcode(op: Int)
   BadEnvelope(errors: List(decode.DecodeError))
   NotJson(error: json.DecodeError)
   DispatchWithoutSequence
@@ -99,6 +98,7 @@ pub type Unreadable {
 
 pub fn describe_unreadable(why: Unreadable) -> String {
   case why {
+    UnknownOpcode(op:) -> "unknown opcode " <> int.to_string(op)
     NotJson(error:) -> "not JSON: " <> decode_error.describe_json(error)
     BadEnvelope(errors:) ->
       "not an {op, s, t, d} envelope: " <> decode_error.describe(errors)
@@ -118,15 +118,15 @@ pub fn heartbeat_interval_ms(interval: HeartbeatInterval) -> Int {
   interval.ms
 }
 
-pub fn parse(text: String) -> Inbound {
+pub fn parse(text: String) -> Result(Inbound, Unreadable) {
   case json.parse(text, decoder()) {
-    Ok(inbound) -> inbound
-    Error(json.UnableToDecode(errors)) -> Undecodable(BadEnvelope(errors:))
-    Error(error) -> Undecodable(NotJson(error:))
+    Ok(classified) -> classified
+    Error(json.UnableToDecode(errors)) -> Error(BadEnvelope(errors:))
+    Error(error) -> Error(NotJson(error:))
   }
 }
 
-fn decoder() -> Decoder(Inbound) {
+fn decoder() -> Decoder(Result(Inbound, Unreadable)) {
   use op <- decode.field("op", wire.integer())
   use seq <- wire.soft_field("s", wire.integer())
   use name <- wire.soft_field("t", decode.string)
@@ -139,36 +139,38 @@ fn classify(
   seq: Option(Int),
   name: Option(String),
   data: Dynamic,
-) -> Inbound {
+) -> Result(Inbound, Unreadable) {
   case opcode_from_int(op) {
-    Some(OpDispatch) ->
+    Ok(OpDispatch) ->
       case seq, name {
-        Some(seq), Some(name) -> Dispatch(seq:, name:, data:)
-        None, _ -> Undecodable(DispatchWithoutSequence)
-        _, None -> Undecodable(DispatchWithoutName)
+        Some(seq), Some(name) -> Ok(Dispatch(seq:, name:, data:))
+        None, _ -> Error(DispatchWithoutSequence)
+        _, None -> Error(DispatchWithoutName)
       }
-    Some(OpHeartbeat) -> HeartbeatRequest
-    Some(OpReconnect) -> Reconnect
-    Some(OpInvalidSession) -> InvalidSession(resumable: resumable(data))
-    Some(OpHello) ->
+    Ok(OpHeartbeat) -> Ok(HeartbeatRequest)
+    Ok(OpReconnect) -> Ok(Reconnect)
+    Ok(OpInvalidSession) -> Ok(InvalidSession(resumable: resumable(data)))
+    Ok(OpHello) ->
       case decode.run(data, hello_decoder()) {
         Ok(interval) ->
-          Hello(
-            HeartbeatInterval(int.clamp(
-              interval,
-              min: min_heartbeat_interval_ms,
-              max: max_heartbeat_interval_ms,
-            )),
+          Ok(
+            Hello(
+              HeartbeatInterval(int.clamp(
+                interval,
+                min: min_heartbeat_interval_ms,
+                max: max_heartbeat_interval_ms,
+              )),
+            ),
           )
-        Error(errors) -> Undecodable(HelloIntervalUnreadable(errors:))
+        Error(errors) -> Error(HelloIntervalUnreadable(errors:))
       }
-    Some(OpHeartbeatAck) -> HeartbeatAck
-    Some(OpIdentify)
-    | Some(OpPresenceUpdate)
-    | Some(OpVoiceStateUpdate)
-    | Some(OpResume)
-    | Some(OpRequestGuildMembers)
-    | None -> UnknownOp(op:)
+    Ok(OpHeartbeatAck) -> Ok(HeartbeatAck)
+    Ok(OpIdentify)
+    | Ok(OpPresenceUpdate)
+    | Ok(OpVoiceStateUpdate)
+    | Ok(OpResume)
+    | Ok(OpRequestGuildMembers)
+    | Error(..) -> Error(UnknownOpcode(op:))
   }
 }
 

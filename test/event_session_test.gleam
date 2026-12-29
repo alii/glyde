@@ -8,6 +8,7 @@ import glyde/event/session
 import glyde/flags
 import glyde/gateway
 import glyde/id
+import glyde/unreadable
 
 fn payload(text: String) -> Dynamic {
   let assert Ok(value) = json.parse(text, decode.dynamic)
@@ -110,18 +111,21 @@ pub fn rate_limited_reads_the_member_request_meta_test() {
 
   assert limited.opcode == 8
   assert limited.meta
-    == Some(session.MemberRequestMeta(
-      guild_id: id.from_string("10"),
-      nonce: Some("abc"),
-    ))
+    == Some(
+      Ok(session.MemberRequestMeta(
+        guild_id: id.from_string("10"),
+        nonce: Some("abc"),
+      )),
+    )
 }
 
-pub fn rate_limited_tolerates_an_unmodelled_meta_test() {
+pub fn rate_limited_keeps_an_unmodelled_meta_test() {
   let other =
     "{\"opcode\":31,\"retry_after\":1,\"meta\":{\"guild_ids\":[\"10\"]}}"
   let assert event.RateLimitedEvent(limited) = decoded("RATE_LIMITED", other)
   assert limited.opcode == 31
-  assert limited.meta == None
+  let assert Some(Error(unreadable.Unreadable(type_: 31, data:))) = limited.meta
+  assert json.to_string(data) == "{\"guild_ids\":[\"10\"]}"
 
   let assert event.RateLimitedEvent(headless) =
     decoded("RATE_LIMITED", "{\"opcode\":8,\"retry_after\":1}")

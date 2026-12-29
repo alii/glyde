@@ -551,13 +551,13 @@ pub fn invalid_request_budget_test() {
 pub fn malformed_test() {
   let raw = "{\"id\":123}"
   let assert Error(failure) = json.parse(raw, error_decoder())
-  let subject = error.Malformed(error.DecodeFailure(error: failure, raw:))
+  let subject = error.Malformed(status: 200, error: failure, raw:)
 
   assert error.retry_advice(subject) == error.DoNotRetry
   assert error.counts_as_invalid_request(subject) == False
   assert error.is_token_fatal(subject) == False
 
-  let error.Malformed(error.DecodeFailure(raw: kept, ..)) = subject
+  let error.Malformed(raw: kept, ..) = subject
   assert kept == raw
 }
 

@@ -1,11 +1,16 @@
 import gleam/dynamic/decode.{type Decoder}
 import gleam/float
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option}
 import glyde/id
+import glyde/unreadable.{type Readable}
 import glyde/wire
 
 pub type RateLimited {
-  RateLimited(opcode: Int, retry_after: Float, meta: Option(RateLimitMeta))
+  RateLimited(
+    opcode: Int,
+    retry_after: Float,
+    meta: Option(Readable(RateLimitMeta)),
+  )
 }
 
 pub type RateLimitMeta {
@@ -24,15 +29,15 @@ pub fn retry_after_ms(limited: RateLimited) -> Int {
 pub fn rate_limited_decoder() -> Decoder(RateLimited) {
   use opcode <- decode.field("opcode", wire.integer())
   use retry_after <- decode.field("retry_after", wire.number())
-  use meta <- wire.soft_field("meta", meta_decoder(opcode))
-  decode.success(RateLimited(opcode:, retry_after:, meta: option.flatten(meta)))
+  use meta <- wire.opt_field("meta", meta_decoder(opcode))
+  decode.success(RateLimited(opcode:, retry_after:, meta:))
 }
 
-fn meta_decoder(opcode: Int) -> Decoder(Option(RateLimitMeta)) {
-  case opcode {
-    8 -> member_request_meta_decoder() |> decode.map(Some)
-    _ -> decode.success(None)
-  }
+fn meta_decoder(opcode: Int) -> Decoder(Readable(RateLimitMeta)) {
+  unreadable.decoder(case opcode {
+    8 -> member_request_meta_decoder() |> decode.map(Ok)
+    _ -> decode.success(Error(opcode))
+  })
 }
 
 fn member_request_meta_decoder() -> Decoder(RateLimitMeta) {

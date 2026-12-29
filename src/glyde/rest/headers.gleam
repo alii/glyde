@@ -12,12 +12,6 @@ import glyde/wire
 pub type Scope =
   limiter.Scope
 
-pub type ScopeHeader {
-  Named(Scope)
-  Unnamed(String)
-  Missing
-}
-
 pub type BodyEvidence {
   RateLimitBody(global: Bool)
   UnreadableBody(error: json.DecodeError)
@@ -172,13 +166,15 @@ fn rate_limit_body() -> Decoder(#(Float, Bool)) {
   decode.success(#(retry_after, global))
 }
 
-pub fn scope_header(headers: List(#(String, String))) -> ScopeHeader {
+pub fn scope_header(
+  headers: List(#(String, String)),
+) -> Option(Result(Scope, String)) {
   case header(headers, "x-ratelimit-scope") {
-    Some("user") -> Named(UserScope)
-    Some("shared") -> Named(SharedScope)
-    Some("global") -> Named(GlobalScope)
-    Some(other) -> Unnamed(other)
-    None -> Missing
+    Some("user") -> Some(Ok(UserScope))
+    Some("shared") -> Some(Ok(SharedScope))
+    Some("global") -> Some(Ok(GlobalScope))
+    Some(unknown) -> Some(Error(unknown))
+    None -> None
   }
 }
 
@@ -187,9 +183,9 @@ pub fn resolve_scope(
   body: BodyEvidence,
 ) -> Scope {
   case scope_header(headers) {
-    Named(named) -> named
+    Some(Ok(named)) -> named
 
-    Unnamed(_) | Missing ->
+    Some(Error(_unknown)) | None ->
       case
         body,
         header(headers, "x-ratelimit-global"),

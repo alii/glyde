@@ -24,6 +24,7 @@ import glyde/modal
 import glyde/permissions
 import glyde/rest
 import glyde/rest/body
+import glyde/unreadable
 
 fn parse(text: String) -> Result(interaction.Interaction, json.DecodeError) {
   json.parse(text, interaction.decoder())
@@ -203,8 +204,8 @@ pub fn a_mentionable_select_splits_users_from_roles_test() {
   assert submission
     == Ok(
       interaction.MentionableSelect(mentions: [
-        interaction.MentionedUser(id.from_string("7")),
-        interaction.MentionedRole(id.from_string("8")),
+        Ok(interaction.MentionedUser(id.from_string("7"))),
+        Ok(interaction.MentionedRole(id.from_string("8"))),
       ]),
     )
 }
@@ -220,12 +221,12 @@ pub fn a_mentionable_only_in_members_is_a_user_test() {
   assert submission
     == Ok(
       interaction.MentionableSelect(mentions: [
-        interaction.MentionedUser(id.from_string("7")),
+        Ok(interaction.MentionedUser(id.from_string("7"))),
       ]),
     )
 }
 
-pub fn an_unknown_component_submission_keeps_its_number_test() {
+pub fn an_unknown_component_submission_keeps_its_data_test() {
   let types = [42, 1, 4]
   list.each(types, fn(wire) {
     let assert Ok(future) =
@@ -237,7 +238,9 @@ pub fn an_unknown_component_submission_keeps_its_number_test() {
       )
     let assert interaction.ComponentData(custom_id:, submission:, ..) = future
     assert custom_id == "x"
-    assert submission == Error(wire)
+    let assert Error(unreadable.Unreadable(type_:, data:)) = submission
+    assert type_ == wire
+    assert string.contains(json.to_string(data), "\"values\":[\"a\"]")
   })
 }
 
@@ -248,7 +251,7 @@ pub fn a_modal_submit_decodes_every_answer_test() {
       interaction.data_decoder(interaction.ModalSubmitInteraction),
     )
   let assert interaction.ModalData(custom_id: "form", answers:, ..) = data
-  assert dict.size(answers) == 8
+  assert dict.size(answers) == 9
 
   let answer = interaction.modal_answer(data, _)
   assert interaction.modal_text(data, "name") == Some("Ada")
@@ -256,16 +259,41 @@ pub fn a_modal_submit_decodes_every_answer_test() {
   assert interaction.modal_text(data, "box") == None
   assert answer("who")
     == Some(
-      interaction.SelectAnswer(
-        interaction.UserSelect(users: [id.from_string("7")]),
+      Ok(
+        interaction.SelectAnswer(
+          interaction.UserSelect(users: [id.from_string("7")]),
+        ),
       ),
     )
-  assert answer("files") == Some(interaction.FilesAnswer([id.from_string("9")]))
-  assert answer("radio") == Some(interaction.RadioAnswer(None))
-  assert answer("boxes") == Some(interaction.CheckboxesAnswer(["a", "b"]))
-  assert answer("box") == Some(interaction.CheckboxAnswer(True))
-  assert answer("colour") == Some(interaction.ColorAnswer(Some(0xFF0000)))
-  assert answer("future") == None
+  assert answer("files")
+    == Some(Ok(interaction.FilesAnswer([id.from_string("9")])))
+  assert answer("radio") == Some(Ok(interaction.RadioAnswer(None)))
+  assert answer("boxes") == Some(Ok(interaction.CheckboxesAnswer(["a", "b"])))
+  assert answer("box") == Some(Ok(interaction.CheckboxAnswer(True)))
+  assert answer("colour") == Some(Ok(interaction.ColorAnswer(Some(0xFF0000))))
+  let assert Some(Error(unreadable.Unreadable(type_: 99, data:))) =
+    answer("future")
+  assert string.contains(json.to_string(data), "\"value\":\"?\"")
+  assert answer("missing") == None
+}
+
+pub fn unknown_form_parts_are_kept_test() {
+  let assert Ok(interaction.ModalData(answers:, unreadable:, ..)) =
+    json.parse(
+      "{\"custom_id\":\"f\",\"components\":[{\"type\":77},{\"type\":18,\"component\":{\"type\":88}},{\"type\":10}]}",
+      interaction.data_decoder(interaction.ModalSubmitInteraction),
+    )
+  assert answers == dict.new()
+  assert list.map(unreadable, fn(part) { part.type_ }) == [77, 88]
+}
+
+pub fn a_mentionable_nobody_named_keeps_its_id_test() {
+  let assert Ok(interaction.ComponentData(submission:, ..)) =
+    json.parse(
+      "{\"component_type\":7,\"custom_id\":\"m\",\"values\":[\"9\"]}",
+      interaction.data_decoder(interaction.MessageComponentInteraction),
+    )
+  assert submission == Ok(interaction.MentionableSelect(mentions: [Error("9")]))
 }
 
 pub fn a_menu_item_press_decodes_test() {
@@ -1148,7 +1176,10 @@ pub fn an_update_can_replace_the_attachments_test() {
 pub fn an_updated_component_row_is_handed_to_the_encoder_test() {
   let rows = component.rows([component.button("confirm", "Confirm")])
   let data =
-    Edit(..interaction.update_data(mentions.none), components: Present(rows))
+    Edit(
+      ..interaction.update_data(mentions.none),
+      components: Present(list.map(rows, Ok)),
+    )
   let encoded_rows = json.to_string(json.array(rows, component.to_json))
 
   assert encoded(UpdateMessage(data))

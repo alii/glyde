@@ -197,19 +197,6 @@ pub fn strict(
   }
 }
 
-pub fn known_list_field(
-  name: String,
-  inner: Decoder(Option(a)),
-  next: fn(List(a)) -> Decoder(b),
-) -> Decoder(b) {
-  defaulted_field(
-    name,
-    decode.list(inner) |> decode.map(option.values),
-    [],
-    next,
-  )
-}
-
 pub fn dict_field(
   name: String,
   key: Decoder(k),

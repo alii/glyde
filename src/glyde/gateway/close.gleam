@@ -19,7 +19,6 @@ pub type CloseCode {
   RateLimited
   SessionTimedOut
   Unfixable(reason: Reason)
-  UnknownCode(code: Int)
 }
 
 pub type Reason {
@@ -47,28 +46,28 @@ pub type Disposition {
   Fatal(Reason)
 }
 
-pub fn parse(code: Int) -> CloseCode {
+pub fn parse(code: Int) -> Result(CloseCode, Int) {
   case code {
-    1000 -> NormalClosure
-    1001 -> GoingAway
-    1005 -> NoStatusReceived
-    1006 -> AbnormalClosure
-    1012 -> ServiceRestart
-    4000 -> UnknownError
-    4001 -> UnknownOpcode
-    4002 -> DecodeError
-    4003 -> NotAuthenticated
-    4004 -> Unfixable(BadToken)
-    4005 -> AlreadyAuthenticated
-    4007 -> InvalidSeq
-    4008 -> RateLimited
-    4009 -> SessionTimedOut
-    4010 -> Unfixable(InvalidShard)
-    4011 -> Unfixable(ShardingRequired)
-    4012 -> Unfixable(InvalidApiVersion)
-    4013 -> Unfixable(InvalidIntents)
-    4014 -> Unfixable(DisallowedIntents)
-    other -> UnknownCode(other)
+    1000 -> Ok(NormalClosure)
+    1001 -> Ok(GoingAway)
+    1005 -> Ok(NoStatusReceived)
+    1006 -> Ok(AbnormalClosure)
+    1012 -> Ok(ServiceRestart)
+    4000 -> Ok(UnknownError)
+    4001 -> Ok(UnknownOpcode)
+    4002 -> Ok(DecodeError)
+    4003 -> Ok(NotAuthenticated)
+    4004 -> Ok(Unfixable(BadToken))
+    4005 -> Ok(AlreadyAuthenticated)
+    4007 -> Ok(InvalidSeq)
+    4008 -> Ok(RateLimited)
+    4009 -> Ok(SessionTimedOut)
+    4010 -> Ok(Unfixable(InvalidShard))
+    4011 -> Ok(Unfixable(ShardingRequired))
+    4012 -> Ok(Unfixable(InvalidApiVersion))
+    4013 -> Ok(Unfixable(InvalidIntents))
+    4014 -> Ok(Unfixable(DisallowedIntents))
+    unknown -> Error(unknown)
   }
 }
 
@@ -79,24 +78,26 @@ pub fn from_gateway(code: Option(Int)) -> Disposition {
   }
 }
 
-fn disposition(code: CloseCode) -> Disposition {
+fn disposition(code: Result(CloseCode, Int)) -> Disposition {
   case code {
-    Unfixable(reason) -> Fatal(reason)
+    Ok(Unfixable(reason)) -> Fatal(reason)
 
-    NotAuthenticated | AlreadyAuthenticated | InvalidSeq | SessionTimedOut ->
-      ReconnectFresh
+    Ok(NotAuthenticated)
+    | Ok(AlreadyAuthenticated)
+    | Ok(InvalidSeq)
+    | Ok(SessionTimedOut) -> ReconnectFresh
 
-    RateLimited -> ReconnectThrottled
+    Ok(RateLimited) -> ReconnectThrottled
 
-    NormalClosure
-    | GoingAway
-    | NoStatusReceived
-    | AbnormalClosure
-    | ServiceRestart
-    | UnknownError
-    | UnknownOpcode
-    | DecodeError
-    | UnknownCode(_) -> ReconnectResume
+    Ok(NormalClosure)
+    | Ok(GoingAway)
+    | Ok(NoStatusReceived)
+    | Ok(AbnormalClosure)
+    | Ok(ServiceRestart)
+    | Ok(UnknownError)
+    | Ok(UnknownOpcode)
+    | Ok(DecodeError)
+    | Error(_unknown) -> ReconnectResume
   }
 }
 
@@ -114,28 +115,28 @@ pub fn intent_keeps_session(intent: Intent) -> Bool {
   }
 }
 
-pub fn describe(code: CloseCode) -> String {
+pub fn describe(code: Result(CloseCode, Int)) -> String {
   case code {
-    NormalClosure -> "normal closure"
-    GoingAway -> "going away"
-    NoStatusReceived -> "no status received"
-    AbnormalClosure -> "abnormal closure"
-    ServiceRestart -> "service restart"
-    UnknownError -> "unknown error"
-    UnknownOpcode -> "unknown opcode"
-    DecodeError -> "decode error"
-    NotAuthenticated -> "not authenticated"
-    AlreadyAuthenticated -> "already authenticated"
-    InvalidSeq -> "invalid seq"
-    RateLimited -> "rate limited"
-    SessionTimedOut -> "session timed out"
-    Unfixable(BadToken) -> "authentication failed"
-    Unfixable(InvalidShard) -> "invalid shard"
-    Unfixable(ShardingRequired) -> "sharding required"
-    Unfixable(InvalidApiVersion) -> "invalid API version"
-    Unfixable(InvalidIntents) -> "invalid intents"
-    Unfixable(DisallowedIntents) -> "disallowed intents"
-    UnknownCode(_) -> "unrecognised close code"
+    Ok(NormalClosure) -> "normal closure"
+    Ok(GoingAway) -> "going away"
+    Ok(NoStatusReceived) -> "no status received"
+    Ok(AbnormalClosure) -> "abnormal closure"
+    Ok(ServiceRestart) -> "service restart"
+    Ok(UnknownError) -> "unknown error"
+    Ok(UnknownOpcode) -> "unknown opcode"
+    Ok(DecodeError) -> "decode error"
+    Ok(NotAuthenticated) -> "not authenticated"
+    Ok(AlreadyAuthenticated) -> "already authenticated"
+    Ok(InvalidSeq) -> "invalid seq"
+    Ok(RateLimited) -> "rate limited"
+    Ok(SessionTimedOut) -> "session timed out"
+    Ok(Unfixable(BadToken)) -> "authentication failed"
+    Ok(Unfixable(InvalidShard)) -> "invalid shard"
+    Ok(Unfixable(ShardingRequired)) -> "sharding required"
+    Ok(Unfixable(InvalidApiVersion)) -> "invalid API version"
+    Ok(Unfixable(InvalidIntents)) -> "invalid intents"
+    Ok(Unfixable(DisallowedIntents)) -> "disallowed intents"
+    Error(_unknown) -> "unrecognised close code"
   }
 }
 

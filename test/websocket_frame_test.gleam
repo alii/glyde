@@ -93,19 +93,19 @@ pub fn opcode_round_trip_test() {
     #(0, frame.Continuation),
     #(1, frame.Text),
     #(2, frame.Binary),
-    #(3, frame.Reserved(3)),
-    #(7, frame.Reserved(7)),
     #(8, frame.Close),
     #(9, frame.Ping),
     #(10, frame.Pong),
-    #(11, frame.Reserved(11)),
-    #(15, frame.Reserved(15)),
   ]
 
   list.each(table, fn(row) {
     let #(code, opcode) = row
-    assert frame.opcode_from_int(code) == opcode
+    assert frame.opcode_from_int(code) == Ok(opcode)
     assert frame.opcode_to_int(opcode) == code
+  })
+
+  list.each([3, 7, 11, 15], fn(code) {
+    assert frame.opcode_from_int(code) == Error(code)
   })
 }
 
@@ -113,14 +113,10 @@ pub fn is_control_test() {
   assert !frame.is_control(frame.Continuation)
   assert !frame.is_control(frame.Text)
   assert !frame.is_control(frame.Binary)
-  assert !frame.is_control(frame.Reserved(3))
-  assert !frame.is_control(frame.Reserved(7))
 
   assert frame.is_control(frame.Close)
   assert frame.is_control(frame.Ping)
   assert frame.is_control(frame.Pong)
-  assert frame.is_control(frame.Reserved(11))
-  assert frame.is_control(frame.Reserved(15))
 }
 
 pub fn nothing_is_incomplete_test() {
@@ -357,23 +353,17 @@ pub fn an_oversized_control_frame_is_rejected_test() {
 }
 
 pub fn a_fragmented_control_frame_is_rejected_test() {
-  list.each([8, 9, 10], fn(opcode) {
-    assert frame.decode(<<opcode, 0x00>>)
-      == frame.Invalid(
-        frame.FragmentedControlFrame(frame.opcode_from_int(opcode)),
-      )
+  list.each([frame.Close, frame.Ping, frame.Pong], fn(opcode) {
+    assert frame.decode(<<frame.opcode_to_int(opcode), 0x00>>)
+      == frame.Invalid(frame.FragmentedControlFrame(opcode))
   })
 }
 
-pub fn a_reserved_opcode_decodes_test() {
+pub fn a_reserved_opcode_is_invalid_test() {
   assert frame.decode(<<0x83, 0x01, 0x61>>)
-    == frame.Complete(
-      frame.Frame(fin: True, opcode: frame.Reserved(3), payload: <<0x61>>),
-      <<>>,
-    )
-
+    == frame.Invalid(frame.ReservedOpcode(3))
   assert frame.decode(<<0x8B, 0x7E, 0x00, 0x7E>>)
-    == frame.Invalid(frame.ControlPayloadTooLarge(126))
+    == frame.Invalid(frame.ReservedOpcode(11))
 }
 
 pub fn encode_masks_and_sets_fin_test() {
@@ -725,14 +715,6 @@ pub fn a_second_message_before_the_first_finishes_breaks_test() {
       frame.Held(frame.Fragmented(True, <<"half":utf8>>)),
       frame.Broken(frame.MessageBeforeLastFinished(frame.Text)),
     ]
-}
-
-pub fn a_reserved_opcode_breaks_the_connection_test() {
-  assert messages(server_frame(True, 3, <<>>))
-    == [frame.Broken(frame.ReservedOpcode(3))]
-
-  assert messages(server_frame(True, 11, <<>>))
-    == [frame.Broken(frame.ReservedOpcode(11))]
 }
 
 pub fn messages_in_sequence_test() {

@@ -16,6 +16,7 @@ import glyde/id
 import glyde/mentions
 import glyde/message.{type Message, IntNonce, StringNonce}
 import glyde/rest/body
+import glyde/unreadable
 
 fn defaults() -> List(#(String, String)) {
   [
@@ -596,7 +597,9 @@ pub fn a_components_v2_message_from_another_bot_decodes_test() {
         "[{\"type\":99,\"accent_color\":1},{\"type\":1,\"components\":[]}]",
       ),
     ])
-  assert value.components == [component.ActionRow(id: None, components: [])]
+  let assert [Error(unreadable.Unreadable(type_: 99, ..)), Ok(row)] =
+    value.components
+  assert row == component.ActionRow(id: None, components: [])
   assert message.has_flag(value.flags, message.IsComponentsV2)
 }
 
@@ -940,7 +943,7 @@ pub fn sticker_ids_are_written_as_an_array_test() {
 
 pub fn components_are_handed_to_the_component_encoder_test() {
   let rows = component.rows([component.button("confirm", "Confirm")])
-  let body = message.Draft(..message.new(), components: rows)
+  let body = message.Draft(..message.new(), components: list.map(rows, Ok))
   let encoded = json.to_string(json.array(rows, component.to_json))
 
   assert created(body) == "{\"components\":" <> encoded <> "}"
@@ -1213,6 +1216,16 @@ pub fn from_carries_what_a_create_can_set_test() {
     <> "\"flags\":4100}"
 }
 
+pub fn a_redraft_sends_unknown_components_back_test() {
+  let part =
+    unreadable.Unreadable(
+      type_: 99,
+      data: json.object([#("type", json.int(99))]),
+    )
+  let body = message.Draft(..message.new(), components: [Error(part)])
+  assert created(body) == "{\"components\":[{\"type\":99}],\"flags\":32768}"
+}
+
 pub fn from_carries_components_test() {
   let heard =
     received(
@@ -1253,7 +1266,9 @@ pub fn a_v2_component_sets_the_flag_on_an_edit_test() {
   let edit =
     message.Edit(
       ..message.new_edit(mentions.none),
-      components: Present([component.text("hi")]),
+      components: message.replace_components(message.new_edit(mentions.none), [
+        component.text("hi"),
+      ]).components,
     )
   let assert body.Form(payload:, ..) = message.edit_body(edit)
   assert list.key_find(payload, "flags") |> result.map(json.to_string)

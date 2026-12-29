@@ -2,17 +2,23 @@ import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import glyde/attachment.{type Dimensions}
 import glyde/channel
 import glyde/emoji
 import glyde/field.{type Field, Present}
 import glyde/id
+import glyde/unreadable.{type Readable}
 import glyde/wire
 
 pub type Component {
-  ActionRow(id: Option(Int), components: List(RowChild))
+  ActionRow(id: Option(Int), components: List(Readable(RowChild)))
 
-  Section(id: Option(Int), texts: List(SectionText), accessory: Accessory)
+  Section(
+    id: Option(Int),
+    texts: List(Readable(SectionText)),
+    accessory: Readable(Accessory),
+  )
 
   TextDisplay(id: Option(Int), content: String)
 
@@ -26,11 +32,11 @@ pub type Component {
     size: Option(Int),
   )
 
-  Separator(id: Option(Int), divider: Bool, spacing: Spacing)
+  Separator(id: Option(Int), divider: Bool, spacing: Result(Spacing, Int))
 
   Container(
     id: Option(Int),
-    components: List(Component),
+    components: List(Readable(Component)),
     accent_color: Option(Int),
     spoiler: Bool,
   )
@@ -48,7 +54,7 @@ pub type Accessory {
     media: Media,
     description: Option(String),
     spoiler: Bool,
-    size: ThumbnailSize,
+    size: Result(ThumbnailSize, Int),
   )
   Control(RowChild)
 }
@@ -85,7 +91,7 @@ pub type CollapsibleItem {
     label: String,
     description: Option(String),
     expanded: Bool,
-    components: List(Component),
+    components: List(Readable(Component)),
   )
 }
 
@@ -106,7 +112,7 @@ pub type RowChild {
 }
 
 pub type MenuGroup {
-  MenuGroup(label: Option(String), items: List(MenuItem))
+  MenuGroup(label: Option(String), items: List(Readable(MenuItem)))
 }
 
 pub type MenuItem {
@@ -246,8 +252,8 @@ pub fn section(
 ) -> Component {
   Section(
     id: None,
-    texts: list.map(texts, SectionText(id: None, content: _)),
-    accessory:,
+    texts: list.map(texts, fn(content) { Ok(SectionText(id: None, content:)) }),
+    accessory: Ok(accessory),
   )
 }
 
@@ -257,7 +263,7 @@ pub fn thumbnail(url: String) -> Accessory {
     media: media(url),
     description: None,
     spoiler: False,
-    size: LargeResponsive,
+    size: Ok(LargeResponsive),
   )
 }
 
@@ -281,11 +287,16 @@ pub fn file(filename: String) -> Component {
 }
 
 pub fn separator() -> Component {
-  Separator(id: None, divider: True, spacing: SmallSpacing)
+  Separator(id: None, divider: True, spacing: Ok(SmallSpacing))
 }
 
 pub fn container(components: List(Component)) -> Component {
-  Container(id: None, components:, accent_color: None, spoiler: False)
+  Container(
+    id: None,
+    components: list.map(components, Ok),
+    accent_color: None,
+    spoiler: False,
+  )
 }
 
 pub fn accent_color(component: Component, rgb: Int) -> Component {
@@ -309,7 +320,12 @@ pub fn collapsible_item(
   label label: String,
   components components: List(Component),
 ) -> CollapsibleItem {
-  CollapsibleItem(label:, description: None, expanded: False, components:)
+  CollapsibleItem(
+    label:,
+    description: None,
+    expanded: False,
+    components: list.map(components, Ok),
+  )
 }
 
 pub fn media(url: String) -> Media {
@@ -323,7 +339,9 @@ pub fn media(url: String) -> Media {
 }
 
 pub fn overflow_menu(items: List(MenuItem)) -> RowChild {
-  OverflowMenu(id: None, groups: [MenuGroup(label: None, items:)])
+  OverflowMenu(id: None, groups: [
+    MenuGroup(label: None, items: list.map(items, Ok)),
+  ])
 }
 
 pub fn menu_item(label label: String, kind kind: MenuItemKind) -> MenuItem {
@@ -380,7 +398,7 @@ fn flush(
 }
 
 fn row(reversed: List(RowChild)) -> Component {
-  ActionRow(id: None, components: list.reverse(reversed))
+  ActionRow(id: None, components: list.reverse(list.map(reversed, Ok)))
 }
 
 pub fn component_type_from_int(value: Int) -> Result(ComponentType, Int) {
@@ -455,25 +473,27 @@ pub fn component_type(component: Component) -> ComponentType {
   }
 }
 
-pub fn needs_v2(components: List(Component)) -> Bool {
+pub fn needs_v2(components: List(Readable(Component))) -> Bool {
   list.any(components, fn(component) {
     case component {
-      ActionRow(components:, ..) ->
-        list.any(components, fn(child) {
-          case child {
-            OverflowMenu(..) -> True
-            Button(..) | SelectMenu(..) -> False
-          }
-        })
-      Section(..)
-      | TextDisplay(..)
-      | MediaGallery(..)
-      | File(..)
-      | Separator(..)
-      | Container(..)
-      | Collapsible(..) -> True
+      Ok(ActionRow(components:, ..)) -> list.any(components, is_overflow_menu)
+      Ok(Section(..))
+      | Ok(TextDisplay(..))
+      | Ok(MediaGallery(..))
+      | Ok(File(..))
+      | Ok(Separator(..))
+      | Ok(Container(..))
+      | Ok(Collapsible(..))
+      | Error(..) -> True
     }
   })
+}
+
+fn is_overflow_menu(child: Readable(RowChild)) -> Bool {
+  case child {
+    Ok(OverflowMenu(..)) -> True
+    Ok(Button(..)) | Ok(SelectMenu(..)) | Error(..) -> False
+  }
 }
 
 pub fn row_child_type(child: RowChild) -> ComponentType {
@@ -541,29 +561,33 @@ fn button_kind_style(kind: ButtonKind) -> Int {
   }
 }
 
-pub fn decoder() -> Decoder(Option(Component)) {
+pub fn decoder() -> Decoder(Readable(Component)) {
+  unreadable.decoder(component_decoder())
+}
+
+fn component_decoder() -> Decoder(Result(Component, Int)) {
   use type_ <- decode.field("type", wire.integer())
   use id <- wire.opt_field("id", wire.integer())
   case component_type_from_int(type_) {
     Ok(ActionRowType) -> {
-      use components <- wire.known_list_field("components", row_child_decoder())
-      decode.success(Some(ActionRow(id:, components:)))
+      use components <- wire.list_field("components", row_child_decoder())
+      decode.success(Ok(ActionRow(id:, components:)))
     }
 
     Ok(SectionType) -> {
-      use texts <- wire.known_list_field("components", section_text_decoder())
+      use texts <- wire.list_field("components", section_text_decoder())
       use accessory <- decode.field("accessory", accessory_decoder())
-      decode.success(option.map(accessory, Section(id:, texts:, accessory: _)))
+      decode.success(Ok(Section(id:, texts:, accessory:)))
     }
 
     Ok(TextDisplayType) -> {
       use content <- wire.string_field("content", "")
-      decode.success(Some(TextDisplay(id:, content:)))
+      decode.success(Ok(TextDisplay(id:, content:)))
     }
 
     Ok(MediaGalleryType) -> {
       use items <- wire.list_field("items", gallery_item_decoder())
-      decode.success(Some(MediaGallery(id:, items:)))
+      decode.success(Ok(MediaGallery(id:, items:)))
     }
 
     Ok(FileType) -> {
@@ -571,46 +595,44 @@ pub fn decoder() -> Decoder(Option(Component)) {
       use spoiler <- wire.flag_field("spoiler", False)
       use name <- wire.opt_field("name", decode.string)
       use size <- wire.opt_field("size", wire.integer())
-      decode.success(Some(File(id:, file:, spoiler:, name:, size:)))
+      decode.success(Ok(File(id:, file:, spoiler:, name:, size:)))
     }
 
     Ok(SeparatorType) -> {
       use divider <- wire.flag_field("divider", True)
-      use spacing <- wire.int_field("spacing", 1)
-      let spacing = case spacing {
-        2 -> LargeSpacing
-        _ -> SmallSpacing
-      }
-      decode.success(Some(Separator(id:, divider:, spacing:)))
+      use spacing <- wire.kind_or("spacing", spacing_from_int, SmallSpacing)
+      decode.success(Ok(Separator(id:, divider:, spacing:)))
     }
 
     Ok(ContainerType) -> {
-      use components <- wire.known_list_field("components", decoder())
+      use components <- wire.list_field("components", decoder())
       use accent_color <- wire.opt_field("accent_color", wire.integer())
       use spoiler <- wire.flag_field("spoiler", False)
-      decode.success(Some(Container(id:, components:, accent_color:, spoiler:)))
+      decode.success(Ok(Container(id:, components:, accent_color:, spoiler:)))
     }
 
     Ok(CollapsibleType) -> {
       use items <- wire.list_field("items", collapsible_item_decoder())
-      decode.success(Some(Collapsible(id:, items:)))
+      decode.success(Ok(Collapsible(id:, items:)))
     }
 
-    _ -> decode.success(None)
+    _ -> decode.success(Error(type_))
   }
 }
 
-fn section_text_decoder() -> Decoder(Option(SectionText)) {
+fn section_text_decoder() -> Decoder(Readable(SectionText)) {
+  use <- readable
   use type_ <- decode.field("type", wire.integer())
   use id <- wire.opt_field("id", wire.integer())
   use content <- wire.string_field("content", "")
   decode.success(case component_type_from_int(type_) {
-    Ok(TextDisplayType) -> Some(SectionText(id:, content:))
-    _ -> None
+    Ok(TextDisplayType) -> Ok(SectionText(id:, content:))
+    _ -> Error(type_)
   })
 }
 
-fn accessory_decoder() -> Decoder(Option(Accessory)) {
+fn accessory_decoder() -> Decoder(Readable(Accessory)) {
+  use <- readable
   use type_ <- decode.field("type", wire.integer())
   case component_type_from_int(type_) {
     Ok(ThumbnailType) -> {
@@ -618,22 +640,40 @@ fn accessory_decoder() -> Decoder(Option(Accessory)) {
       use media <- decode.field("media", media_decoder())
       use description <- wire.opt_field("description", decode.string)
       use spoiler <- wire.flag_field("spoiler", False)
-      use size <- wire.enum_field("size", thumbnail_size_from_int)
-      decode.success(
-        Some(Thumbnail(id:, media:, description:, spoiler:, size:)),
-      )
+      use size <- wire.kind_or("size", thumbnail_size_from_int, LargeResponsive)
+      decode.success(Ok(Thumbnail(id:, media:, description:, spoiler:, size:)))
     }
-    _ -> row_child_decoder() |> decode.map(option.map(_, Control))
+    _ -> child_decoder() |> decode.map(result.map(_, Control))
   }
 }
 
-fn thumbnail_size_from_int(value: Int) -> ThumbnailSize {
+fn readable(inner: fn() -> Decoder(Result(a, Int))) -> Decoder(Readable(a)) {
+  unreadable.decoder(inner())
+}
+
+fn spacing_from_int(value: Int) -> Result(Spacing, Int) {
   case value {
-    1 -> Large
-    2 -> MediumResponsive
-    3 -> Medium
-    4 -> Small
-    _ -> LargeResponsive
+    1 -> Ok(SmallSpacing)
+    2 -> Ok(LargeSpacing)
+    unknown -> Error(unknown)
+  }
+}
+
+fn spacing_to_int(value: Spacing) -> Int {
+  case value {
+    SmallSpacing -> 1
+    LargeSpacing -> 2
+  }
+}
+
+fn thumbnail_size_from_int(value: Int) -> Result(ThumbnailSize, Int) {
+  case value {
+    0 -> Ok(LargeResponsive)
+    1 -> Ok(Large)
+    2 -> Ok(MediumResponsive)
+    3 -> Ok(Medium)
+    4 -> Ok(Small)
+    unknown -> Error(unknown)
   }
 }
 
@@ -673,17 +713,19 @@ fn collapsible_item_decoder() -> Decoder(CollapsibleItem) {
   use label <- wire.string_field("label", "")
   use description <- wire.opt_field("description", decode.string)
   use expanded <- wire.flag_field("expanded", False)
-  use components <- wire.known_list_field("components", decoder())
+  use components <- wire.list_field("components", decoder())
   decode.success(CollapsibleItem(label:, description:, expanded:, components:))
 }
 
 fn menu_group_decoder() -> Decoder(MenuGroup) {
   use label <- wire.opt_field("label", decode.string)
-  use items <- wire.known_list_field("components", menu_item_decoder())
+  use items <- wire.list_field("components", menu_item_decoder())
   decode.success(MenuGroup(label:, items:))
 }
 
-fn menu_item_decoder() -> Decoder(Option(MenuItem)) {
+fn menu_item_decoder() -> Decoder(Readable(MenuItem)) {
+  use <- readable
+  use type_ <- wire.int_field("type", component_type_to_int(MenuActionItemType))
   use id <- wire.opt_field("id", wire.integer())
   use style <- wire.int_field("style", 1)
   use custom_id <- wire.opt_field("custom_id", decode.string)
@@ -693,13 +735,13 @@ fn menu_item_decoder() -> Decoder(Option(MenuItem)) {
   use emoji <- wire.opt_field("emoji", emoji.decoder())
   use disabled <- wire.flag_field("disabled", False)
   let kind = case style, custom_id, url {
-    1, Some(custom_id), _ -> Some(MenuAction(custom_id:))
-    2, Some(custom_id), _ -> Some(MenuDanger(custom_id:))
-    3, _, Some(url) -> Some(MenuLink(url:))
-    _, _, _ -> None
+    1, Some(custom_id), _ -> Ok(MenuAction(custom_id:))
+    2, Some(custom_id), _ -> Ok(MenuDanger(custom_id:))
+    3, _, Some(url) -> Ok(MenuLink(url:))
+    _, _, _ -> Error(type_)
   }
   decode.success(
-    option.map(kind, MenuItem(
+    result.map(kind, MenuItem(
       id:,
       kind: _,
       label:,
@@ -710,7 +752,11 @@ fn menu_item_decoder() -> Decoder(Option(MenuItem)) {
   )
 }
 
-pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
+pub fn row_child_decoder() -> Decoder(Readable(RowChild)) {
+  unreadable.decoder(child_decoder())
+}
+
+fn child_decoder() -> Decoder(Result(RowChild, Int)) {
   use type_ <- decode.field("type", wire.integer())
   case component_type_from_int(type_) {
     Ok(ButtonType) -> {
@@ -724,19 +770,16 @@ pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
       use sku_id <- wire.opt_field("sku_id", id.decoder())
       let says = button_label(label, emoji)
       let kind = case style, url, sku_id, custom_id, says {
-        5, Some(url), _, _, Ok(says) -> Some(LinkButton(url:, label: says))
-        6, _, Some(sku_id), _, _ -> Some(PremiumButton(sku_id:))
-        5, _, _, _, _ | 6, _, _, _, _ -> None
+        5, Some(url), _, _, Ok(says) -> Ok(LinkButton(url:, label: says))
+        6, _, Some(sku_id), _, _ -> Ok(PremiumButton(sku_id:))
         style, _, _, Some(custom_id), Ok(says) ->
-          case button_style_from_int(style) {
-            Ok(style) -> Some(ActionButton(custom_id:, style:, label: says))
-            Error(..) -> None
-          }
-        _, _, _, _, _ -> None
+          button_style_from_int(style)
+          |> result.map(ActionButton(custom_id:, style: _, label: says))
+        _, _, _, _, _ -> Error(style)
       }
       decode.success(case kind {
-        Some(kind) -> Some(Button(id:, kind:, disabled:))
-        None -> None
+        Ok(kind) -> Ok(Button(id:, kind:, disabled:))
+        Error(..) -> Error(type_)
       })
     }
 
@@ -744,22 +787,22 @@ pub fn row_child_decoder() -> Decoder(Option(RowChild)) {
     | Ok(UserSelectType) as declared
     | Ok(RoleSelectType) as declared
     | Ok(MentionableSelectType) as declared
-    | Ok(ChannelSelectType) as declared ->
-      select_menu_decoder(declared) |> decode.map(Some)
+    | Ok(ChannelSelectType) as declared -> select_menu_decoder(declared, type_)
 
     Ok(OverflowMenuType) -> {
       use id <- wire.opt_field("id", wire.integer())
       use groups <- wire.list_field("groups", menu_group_decoder())
-      decode.success(Some(OverflowMenu(id:, groups:)))
+      decode.success(Ok(OverflowMenu(id:, groups:)))
     }
 
-    _ -> decode.success(None)
+    _ -> decode.success(Error(type_))
   }
 }
 
 fn select_menu_decoder(
   declared: Result(ComponentType, Int),
-) -> Decoder(RowChild) {
+  type_: Int,
+) -> Decoder(Result(RowChild, Int)) {
   use id <- wire.opt_field("id", wire.integer())
   use custom_id <- wire.string_field("custom_id", "")
   use options <- wire.list_field("options", select_option_decoder())
@@ -776,55 +819,52 @@ fn select_menu_decoder(
   use max_values <- wire.opt_field("max_values", wire.integer())
   use disabled <- wire.flag_field("disabled", False)
   let kind = case declared {
-    Ok(StringSelectType) -> StringSelect(options:)
+    Ok(StringSelectType) -> Ok(StringSelect(options:))
     Ok(UserSelectType) ->
-      UserSelect(
-        default_users: list.filter_map(default_values, fn(d) {
-          case d {
-            DefaultUser(id) -> Ok(id)
-            _ -> Error(Nil)
-          }
-        }),
-      )
+      list.try_map(default_values, fn(default) {
+        case default {
+          Ok(DefaultUser(id)) -> Ok(id)
+          _ -> Error(type_)
+        }
+      })
+      |> result.map(UserSelect)
     Ok(RoleSelectType) ->
-      RoleSelect(
-        default_roles: list.filter_map(default_values, fn(d) {
-          case d {
-            DefaultRole(id) -> Ok(id)
-            _ -> Error(Nil)
-          }
-        }),
-      )
+      list.try_map(default_values, fn(default) {
+        case default {
+          Ok(DefaultRole(id)) -> Ok(id)
+          _ -> Error(type_)
+        }
+      })
+      |> result.map(RoleSelect)
     Ok(MentionableSelectType) ->
-      MentionableSelect(
-        default_values: list.filter_map(default_values, fn(d) {
-          case d {
-            DefaultUser(id) -> Ok(MentionUser(id))
-            DefaultRole(id) -> Ok(MentionRole(id))
-            DefaultChannel(_) -> Error(Nil)
-          }
-        }),
-      )
+      list.try_map(default_values, fn(default) {
+        case default {
+          Ok(DefaultUser(id)) -> Ok(MentionUser(id))
+          Ok(DefaultRole(id)) -> Ok(MentionRole(id))
+          _ -> Error(type_)
+        }
+      })
+      |> result.map(MentionableSelect)
     _ ->
-      ChannelSelect(
-        channel_types:,
-        default_channels: list.filter_map(default_values, fn(d) {
-          case d {
-            DefaultChannel(id) -> Ok(id)
-            _ -> Error(Nil)
-          }
-        }),
-      )
+      list.try_map(default_values, fn(default) {
+        case default {
+          Ok(DefaultChannel(id)) -> Ok(id)
+          _ -> Error(type_)
+        }
+      })
+      |> result.map(ChannelSelect(channel_types:, default_channels: _))
   }
-  decode.success(SelectMenu(
-    id:,
-    custom_id:,
-    kind:,
-    placeholder:,
-    min_values:,
-    max_values:,
-    disabled:,
-  ))
+  decode.success(
+    result.map(kind, SelectMenu(
+      id:,
+      custom_id:,
+      kind: _,
+      placeholder:,
+      min_values:,
+      max_values:,
+      disabled:,
+    )),
+  )
 }
 
 pub fn select_option_decoder() -> Decoder(SelectOption) {
@@ -836,22 +876,22 @@ pub fn select_option_decoder() -> Decoder(SelectOption) {
   decode.success(SelectOption(label:, value:, description:, emoji:, default:))
 }
 
-fn default_value_decoder() -> Decoder(DefaultValue) {
+fn default_value_decoder() -> Decoder(Result(DefaultValue, String)) {
   use type_ <- decode.field("type", decode.string)
   case type_ {
     "user" -> {
       use id <- decode.field("id", id.decoder())
-      decode.success(DefaultUser(id:))
+      decode.success(Ok(DefaultUser(id:)))
     }
     "role" -> {
       use id <- decode.field("id", id.decoder())
-      decode.success(DefaultRole(id:))
+      decode.success(Ok(DefaultRole(id:)))
     }
     "channel" -> {
       use id <- decode.field("id", id.decoder())
-      decode.success(DefaultChannel(id:))
+      decode.success(Ok(DefaultChannel(id:)))
     }
-    _ -> decode.failure(DefaultUser(id.from_string("")), "DefaultValue")
+    unknown -> decode.success(Error(unknown))
   }
 }
 
@@ -862,15 +902,28 @@ pub fn to_json(component: Component) -> Json {
       wire.object([
         #("type", Present(json.int(type_))),
         #("id", wire.opt(id) |> wire.put(json.int)),
-        #("components", Present(json.array(components, row_child_to_json))),
+        #(
+          "components",
+          Present(
+            json.array(components, unreadable.to_json(_, row_child_to_json)),
+          ),
+        ),
       ])
 
     Section(id:, texts:, accessory:) ->
       wire.object([
         #("type", Present(json.int(type_))),
         #("id", wire.opt(id) |> wire.put(json.int)),
-        #("components", Present(json.array(texts, section_text_to_json))),
-        #("accessory", Present(accessory_to_json(accessory))),
+        #(
+          "components",
+          Present(
+            json.array(texts, unreadable.to_json(_, section_text_to_json)),
+          ),
+        ),
+        #(
+          "accessory",
+          Present(unreadable.to_json(accessory, accessory_to_json)),
+        ),
       ])
 
     TextDisplay(id:, content:) -> text_to_json(id, content)
@@ -895,22 +948,17 @@ pub fn to_json(component: Component) -> Json {
         #("type", Present(json.int(type_))),
         #("id", wire.opt(id) |> wire.put(json.int)),
         #("divider", Present(json.bool(divider))),
-        #(
-          "spacing",
-          Present(
-            json.int(case spacing {
-              SmallSpacing -> 1
-              LargeSpacing -> 2
-            }),
-          ),
-        ),
+        #("spacing", Present(wire.kind_json(spacing, spacing_to_int))),
       ])
 
     Container(id:, components:, accent_color:, spoiler:) ->
       wire.object([
         #("type", Present(json.int(type_))),
         #("id", wire.opt(id) |> wire.put(json.int)),
-        #("components", Present(json.array(components, to_json))),
+        #(
+          "components",
+          Present(json.array(components, unreadable.to_json(_, to_json))),
+        ),
         #("accent_color", wire.opt(accent_color) |> wire.put(json.int)),
         #("spoiler", wire.flag(spoiler)),
       ])
@@ -947,7 +995,7 @@ fn accessory_to_json(accessory: Accessory) -> Json {
         #("media", Present(media_to_json(media))),
         #("description", wire.opt(description) |> wire.put(json.string)),
         #("spoiler", wire.flag(spoiler)),
-        #("size", Present(json.int(thumbnail_size_to_int(size)))),
+        #("size", Present(wire.kind_json(size, thumbnail_size_to_int))),
       ])
   }
 }
@@ -969,14 +1017,20 @@ fn collapsible_item_to_json(item: CollapsibleItem) -> Json {
     #("label", Present(json.string(item.label))),
     #("description", wire.opt(item.description) |> wire.put(json.string)),
     #("expanded", wire.flag(item.expanded)),
-    #("components", Present(json.array(item.components, to_json))),
+    #(
+      "components",
+      Present(json.array(item.components, unreadable.to_json(_, to_json))),
+    ),
   ])
 }
 
 fn menu_group_to_json(group: MenuGroup) -> Json {
   wire.object([
     #("label", wire.opt(group.label) |> wire.put(json.string)),
-    #("components", Present(json.array(group.items, menu_item_to_json))),
+    #(
+      "components",
+      Present(json.array(group.items, unreadable.to_json(_, menu_item_to_json))),
+    ),
   ])
 }
 

@@ -224,10 +224,6 @@ pub fn is_global(limit: RateLimit) -> Bool {
   limit.scope == GlobalScope
 }
 
-pub type DecodeFailure {
-  DecodeFailure(error: json.DecodeError, raw: String)
-}
-
 pub type OAuthError {
   InvalidRequest
   InvalidClient
@@ -293,7 +289,7 @@ pub type ApiError {
 
   NotText(status: Int, content_type: Option(String), bytes: Int)
 
-  Malformed(DecodeFailure)
+  Malformed(status: Int, error: json.DecodeError, raw: String)
 }
 
 pub fn describe(error: ApiError) -> String {
@@ -331,7 +327,7 @@ pub fn describe(error: ApiError) -> String {
       <> " from Discord of "
       <> int.to_string(bytes)
       <> " bytes that were not text"
-    Malformed(DecodeFailure(error: why, raw: _)) ->
+    Malformed(status: _, error: why, raw: _) ->
       "could not read Discord's answer: " <> decode_error.describe_json(why)
   }
 }
@@ -344,8 +340,12 @@ pub fn not_text(
   NotText(status:, content_type: headers.header(sent, "content-type"), bytes:)
 }
 
-pub fn malformed(error: json.DecodeError, raw: String) -> ApiError {
-  Malformed(DecodeFailure(error:, raw:))
+pub fn malformed(
+  status status: Int,
+  error error: json.DecodeError,
+  raw raw: String,
+) -> ApiError {
+  Malformed(status:, error:, raw:)
 }
 
 pub fn from_response(
@@ -413,7 +413,7 @@ pub fn retry_advice(error: ApiError) -> Retry {
       }
 
     OAuth(..) -> DoNotRetry
-    Malformed(_) -> DoNotRetry
+    Malformed(..) -> DoNotRetry
   }
 }
 
@@ -428,7 +428,7 @@ pub fn counts_as_invalid_request(error: ApiError) -> Bool {
     | OAuth(status:, ..)
     | Opaque(status:, ..)
     | NotText(status:, ..) -> status == 401 || status == 403 || status == 429
-    Malformed(_) -> False
+    Malformed(..) -> False
   }
 }
 
@@ -451,14 +451,14 @@ pub fn is_token_fatal(error: ApiError) -> Bool {
       True
     OAuth(..) -> False
 
-    RateLimited(..) | Opaque(..) | NotText(..) | Malformed(_) -> False
+    RateLimited(..) | Opaque(..) | NotText(..) | Malformed(..) -> False
   }
 }
 
 pub fn is_path_token_dead(error: ApiError) -> Bool {
   case error {
     Discord(code:, ..) -> classify(code) == Ok(PathTokenDead)
-    RateLimited(..) | OAuth(..) | Opaque(..) | NotText(..) | Malformed(_) ->
+    RateLimited(..) | OAuth(..) | Opaque(..) | NotText(..) | Malformed(..) ->
       False
   }
 }

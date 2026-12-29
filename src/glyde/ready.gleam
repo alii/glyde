@@ -1,5 +1,5 @@
 import gleam/dynamic/decode.{type Decoder}
-import gleam/option.{type Option, None}
+import gleam/option.{type Option}
 import glyde/flags.{type Flags}
 import glyde/gateway/identify.{type Sharding}
 import glyde/id
@@ -63,8 +63,8 @@ pub fn decoder() -> Decoder(Ready) {
   use guilds <- wire.list_field("guilds", guild_stub_decoder())
   use session_id <- decode.field("session_id", decode.string)
   use resume_gateway_url <- decode.field("resume_gateway_url", decode.string)
-  use shard <- decode.optional_field("shard", None, shard_decoder())
-  use application <- wire.soft_field(
+  use shard <- wire.opt_field("shard", shard_decoder())
+  use application <- wire.opt_field(
     "application",
     partial_application_decoder(),
   )
@@ -89,13 +89,12 @@ pub fn partial_application_decoder() -> Decoder(PartialApplication) {
   decode.success(PartialApplication(id: application_id, flags:))
 }
 
-fn shard_decoder() -> Decoder(Option(Sharding)) {
-  use values <- decode.then(
-    decode.one_of(decode.list(wire.integer()), or: [decode.success([])]),
-  )
-  case values {
-    [index, count] ->
-      decode.success(option.from_result(identify.sharding(index:, count:)))
-    _ -> decode.success(None)
+fn shard_decoder() -> Decoder(Sharding) {
+  use index <- decode.field(0, wire.integer())
+  use count <- decode.field(1, wire.integer())
+  case identify.sharding(index:, count:) {
+    Ok(sharding) -> decode.success(sharding)
+    Error(..) ->
+      decode.failure(identify.unsharded(), "a shard inside its fleet")
   }
 }

@@ -158,6 +158,15 @@ A new kind of message still reaches `on_message`. A new kind of interaction
 doesn't reach your interaction handlers, because glyde can't tell how to read
 its data. It arrives in `on_event` as `Raw`, and `on_status` hears why.
 
+Parts of a message layout, options of a command and answers to a form work the
+same way. A part glyde can't read is an `Error` holding `Unreadable`, with its
+type number and the JSON Discord sent. If you send the message or command back,
+that part goes back unchanged.
+
+The functions that build layouts and options take plain values, so you only
+write `Ok` yourself when you fill in a record by hand. To change the layout of
+a message you're editing, use `message.replace_components`.
+
 ## Calling the API
 
 Every handler is given an `api`. Pass it to any endpoint function:

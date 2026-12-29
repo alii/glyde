@@ -343,7 +343,7 @@ fn throttle(
 ) -> #(Limiter, List(Output)) {
   let #(limiter, budget_notes) = case scope {
     SharedScope -> #(limiter, [])
-    _ -> count_invalid(limiter, now_ms)
+    UserScope | GlobalScope -> count_invalid(limiter, now_ms)
   }
 
   let #(limiter, learned_notes) = case bucket, entry {

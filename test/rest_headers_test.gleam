@@ -313,11 +313,11 @@ pub fn a_discord_body_rules_out_a_block_test() {
 pub fn the_scope_header_is_readable_unresolved_test() {
   let read = fn(raw) { headers.scope_header([#("X-RateLimit-Scope", raw)]) }
 
-  assert read("user") == headers.Named(limiter.UserScope)
-  assert read("shared") == headers.Named(limiter.SharedScope)
-  assert read("global") == headers.Named(limiter.GlobalScope)
-  assert read("moon") == headers.Unnamed("moon")
-  assert headers.scope_header([]) == headers.Missing
+  assert read("user") == Some(Ok(limiter.UserScope))
+  assert read("shared") == Some(Ok(limiter.SharedScope))
+  assert read("global") == Some(Ok(limiter.GlobalScope))
+  assert read("moon") == Some(Error("moon"))
+  assert headers.scope_header([]) == None
 }
 
 pub fn reset_after_is_never_a_429_wait_test() {

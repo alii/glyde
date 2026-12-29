@@ -353,7 +353,6 @@ type Corruption {
 
 pub type Undecodable {
   FrameUnreadable(why: frame.Unreadable)
-  UnknownOpcode(op: Int)
   ReadyIncomplete(why: ready.ReadyRejected)
   ReadyWithoutResumeHost
   BinaryFrameWithoutCompression
@@ -469,7 +468,6 @@ fn describe_ignored(what: Ignored) -> String {
 fn describe_undecodable(reason: Undecodable) -> String {
   case reason {
     FrameUnreadable(why:) -> frame.describe_unreadable(why)
-    UnknownOpcode(op:) -> "unknown opcode " <> int.to_string(op)
     ReadyIncomplete(why:) -> ready.describe_rejected(why)
     ReadyWithoutResumeHost ->
       "ready's resume_gateway_url has no host, resuming on the configured one"
@@ -547,7 +545,16 @@ pub fn session(shard: Shard) -> Option(Session) {
     | Greeting(Resume(session))
     | Resuming(_, session)
     | Live(_, session, _) -> Some(session)
-    _ -> None
+    Idle(_)
+    | Waiting(_)
+    | Dialing(_)
+    | Greeting(_)
+    | Queued(_)
+    | Identifying(_)
+    | Dead(_)
+    | Stopped
+    | Unusable(_)
+    | Exhausted(_) -> None
   }
 }
 
@@ -558,7 +565,14 @@ pub fn conn(shard: Shard) -> Conn {
 pub fn is_terminal(shard: Shard) -> Bool {
   case shard.phase {
     Dead(_) | Stopped | Unusable(_) | Exhausted(_) -> True
-    _ -> False
+    Idle(_)
+    | Waiting(_)
+    | Dialing(_)
+    | Greeting(_)
+    | Queued(_)
+    | Identifying(_)
+    | Resuming(_, _)
+    | Live(_, _, _) -> False
   }
 }
 
@@ -724,7 +738,7 @@ fn enter(shard: Shard, move: Move) -> Step {
 
   let #(stamps, conn) = case transport {
     Hold(_) -> #(shard.stamps, previous)
-    _ -> {
+    Dial(_) | Shut(_) | Abandon -> {
       let #(stamps, n) = tick(shard.stamps)
       #(Stamps(..stamps, conn: Conn(n)), Conn(n))
     }
@@ -745,7 +759,7 @@ fn enter(shard: Shard, move: Move) -> Step {
 
   let reset_target = case transport {
     Dial(_) -> conn
-    _ -> previous
+    Hold(_) | Shut(_) | Abandon -> previous
   }
   let #(stamps, inbound, codec) = case plan.inflater {
     Preserve -> #(stamps, shard.inbound, [])
@@ -762,7 +776,7 @@ fn enter(shard: Shard, move: Move) -> Step {
 
   let opening = case transport {
     Dial(host) -> [Open(conn, host, path(shard.config))]
-    _ -> []
+    Hold(_) | Shut(_) | Abandon -> []
   }
 
   let sends = case transport {
@@ -1002,7 +1016,13 @@ fn connected(phase: Phase) -> Bool {
   case phase {
     Greeting(_) | Queued(_) | Identifying(_) | Resuming(_, _) | Live(_, _, _) ->
       True
-    _ -> False
+    Idle(_)
+    | Waiting(_)
+    | Dialing(_)
+    | Dead(_)
+    | Stopped
+    | Unusable(_)
+    | Exhausted(_) -> False
   }
 }
 
@@ -1304,16 +1324,15 @@ fn opened(budget: Budget) -> Timing {
 fn on_payload(shard: Shard, text: String) -> Step {
   let shard = awake(shard)
   case frame.parse(text) {
-    frame.Hello(interval) -> on_hello(shard, interval)
-    frame.HeartbeatAck -> on_ack(shard)
-    frame.HeartbeatRequest -> on_beat_request(shard)
-    frame.Reconnect -> on_server_reconnect(shard)
-    frame.InvalidSession(resumable) -> on_invalid_session(shard, resumable)
-    frame.Dispatch(seq:, name:, data:) -> on_dispatch(shard, seq, name, data)
+    Ok(frame.Hello(interval)) -> on_hello(shard, interval)
+    Ok(frame.HeartbeatAck) -> on_ack(shard)
+    Ok(frame.HeartbeatRequest) -> on_beat_request(shard)
+    Ok(frame.Reconnect) -> on_server_reconnect(shard)
+    Ok(frame.InvalidSession(resumable)) -> on_invalid_session(shard, resumable)
+    Ok(frame.Dispatch(seq:, name:, data:)) ->
+      on_dispatch(shard, seq, name, data)
 
-    frame.UnknownOp(op) -> note(shard, [UndecodableFrame(UnknownOpcode(op))])
-    frame.Undecodable(reason) ->
-      note(shard, [UndecodableFrame(FrameUnreadable(reason))])
+    Error(reason) -> note(shard, [UndecodableFrame(FrameUnreadable(reason))])
   }
 }
 
@@ -1461,7 +1480,16 @@ fn on_invalid_session(shard: Shard, resumable: Bool) -> Step {
 fn session_of(phase: Phase) -> Option(Session) {
   case phase {
     Resuming(_, session) | Live(_, session, _) -> Some(session)
-    _ -> None
+    Idle(_)
+    | Waiting(_)
+    | Dialing(_)
+    | Greeting(_)
+    | Queued(_)
+    | Identifying(_)
+    | Dead(_)
+    | Stopped
+    | Unusable(_)
+    | Exhausted(_) -> None
   }
 }
 

@@ -173,7 +173,7 @@ pub fn response(
     True, Decoded(decoder) -> {
       use text <- result.try(read_body(status, headers, body))
       json.parse(text, decoder)
-      |> result.map_error(error.malformed(_, text))
+      |> result.map_error(error.malformed(status:, error: _, raw: text))
     }
     False, _ -> {
       use text <- result.try(read_body(status, headers, body))

@@ -2,7 +2,8 @@ import gleam/dict.{type Dict}
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None}
+import gleam/result
 import gleam/string
 import glyde/api
 import glyde/channel
@@ -13,6 +14,7 @@ import glyde/rest.{type Call}
 import glyde/rest/body.{type Body}
 import glyde/rest/query
 import glyde/rest/seg
+import glyde/unreadable.{type Readable}
 import glyde/wire
 
 pub type ApplicationCommand {
@@ -25,7 +27,7 @@ pub type ApplicationCommand {
     name_localizations: Option(Dict(String, String)),
     description: String,
     description_localizations: Option(Dict(String, String)),
-    options: List(ApplicationCommandOption),
+    options: List(Readable(ApplicationCommandOption)),
     default_member_permissions: Option(permissions.Permissions),
     dm_permission: Option(Bool),
     nsfw: Bool,
@@ -83,8 +85,8 @@ pub type ApplicationCommandOption {
 }
 
 pub type OptionKind {
-  SubCommandKind(options: List(ApplicationCommandOption))
-  SubCommandGroupKind(options: List(ApplicationCommandOption))
+  SubCommandKind(options: List(Readable(ApplicationCommandOption)))
+  SubCommandGroupKind(options: List(Readable(ApplicationCommandOption)))
   StringKind(
     suggestions: Suggestions(String),
     min_length: Option(Int),
@@ -221,7 +223,7 @@ pub fn sub_command(
   description description: String,
   options options: List(ApplicationCommandOption),
 ) -> ApplicationCommandOption {
-  option(name, description, SubCommandKind(options:))
+  option(name, description, SubCommandKind(options: list.map(options, Ok)))
 }
 
 pub fn sub_command_group(
@@ -229,7 +231,7 @@ pub fn sub_command_group(
   description description: String,
   options options: List(ApplicationCommandOption),
 ) -> ApplicationCommandOption {
-  option(name, description, SubCommandGroupKind(options:))
+  option(name, description, SubCommandGroupKind(options: list.map(options, Ok)))
 }
 
 pub fn command_type_from_int(
@@ -378,11 +380,15 @@ pub fn choice_decoder(
   ))
 }
 
-pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
+pub fn option_decoder() -> Decoder(Readable(ApplicationCommandOption)) {
   use <- decode.recursive
+  unreadable.decoder(known_option_decoder())
+}
+
+fn known_option_decoder() -> Decoder(Result(ApplicationCommandOption, Int)) {
   use declared <- decode.field("type", wire.integer())
   case option_type_from_int(declared) {
-    Error(..) -> decode.success(None)
+    Error(unknown) -> decode.success(Error(unknown))
     Ok(type_) -> {
       use name <- decode.field("name", decode.string)
       use name_localizations <- wire.opt_field(
@@ -395,7 +401,7 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
         localizations_decoder(),
       )
       use required <- wire.flag_field("required", False)
-      use options <- wire.known_list_field("options", option_decoder())
+      use options <- wire.list_field("options", option_decoder())
       use channel_types <- wire.list_field(
         "channel_types",
         channel.channel_type_decoder(),
@@ -436,7 +442,7 @@ pub fn option_decoder() -> Decoder(Option(ApplicationCommandOption)) {
         AttachmentOption -> decode.success(AttachmentKind(file_types:))
       })
       decode.success(
-        Some(ApplicationCommandOption(
+        Ok(ApplicationCommandOption(
           name:,
           name_localizations:,
           description:,
@@ -479,7 +485,7 @@ pub fn decoder() -> Decoder(ApplicationCommand) {
     "description_localizations",
     localizations_decoder(),
   )
-  use options <- wire.known_list_field("options", option_decoder())
+  use options <- wire.list_field("options", option_decoder())
   use default_member_permissions <- wire.opt_field(
     "default_member_permissions",
     permissions.decoder(),
@@ -563,10 +569,23 @@ pub fn option_to_json(option: ApplicationCommandOption) -> Json {
   )
 }
 
-pub fn options_to_json(options: List(ApplicationCommandOption)) -> Json {
-  let #(required, rest) =
-    list.partition(options, fn(option) { option.required })
-  json.array(list.append(required, rest), option_to_json)
+pub fn options_to_json(
+  options: List(Readable(ApplicationCommandOption)),
+) -> Json {
+  json.array(required_first(options), unreadable.to_json(_, option_to_json))
+}
+
+fn required_first(
+  options: List(Readable(ApplicationCommandOption)),
+) -> List(Readable(ApplicationCommandOption)) {
+  case result.all(options) {
+    Error(..) -> options
+    Ok(known) -> {
+      let #(required, rest) =
+        list.partition(known, fn(option) { option.required })
+      list.map(list.append(required, rest), Ok)
+    }
+  }
 }
 
 pub fn option_kind_type(kind: OptionKind) -> ApplicationCommandOptionType {
@@ -693,7 +712,7 @@ pub type CreateKind {
   AsChatInput(
     description: String,
     description_localizations: Dict(String, String),
-    options: List(ApplicationCommandOption),
+    options: List(Readable(ApplicationCommandOption)),
   )
   AsUserCommand
   AsMessageCommand
@@ -713,7 +732,11 @@ pub fn chat_input(
 ) -> CreateApplicationCommand {
   new_command(
     name,
-    AsChatInput(description:, description_localizations: dict.new(), options:),
+    AsChatInput(
+      description:,
+      description_localizations: dict.new(),
+      options: list.map(options, Ok),
+    ),
   )
 }
 
@@ -827,7 +850,7 @@ pub type EditApplicationCommand {
   EditApplicationCommand(
     name: Option(String),
     description: Option(String),
-    options: Option(List(ApplicationCommandOption)),
+    options: Option(List(Readable(ApplicationCommandOption))),
     nsfw: Option(Bool),
     name_localizations: Field(Dict(String, String)),
     description_localizations: Field(Dict(String, String)),

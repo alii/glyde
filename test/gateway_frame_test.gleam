@@ -11,24 +11,25 @@ import glyde/gateway/presence
 import glyde/intents
 import glyde/token
 
-fn summary(inbound: frame.Inbound) -> String {
+fn summary(inbound: Result(frame.Inbound, frame.Unreadable)) -> String {
   case inbound {
-    frame.Dispatch(seq:, name:, ..) ->
+    Ok(frame.Dispatch(seq:, name:, ..)) ->
       "dispatch " <> int.to_string(seq) <> " " <> name
-    frame.HeartbeatRequest -> "heartbeat request"
-    frame.Reconnect -> "reconnect"
-    frame.InvalidSession(resumable: True) -> "invalid session, resumable"
-    frame.InvalidSession(resumable: False) -> "invalid session, gone"
-    frame.Hello(interval) ->
+    Ok(frame.HeartbeatRequest) -> "heartbeat request"
+    Ok(frame.Reconnect) -> "reconnect"
+    Ok(frame.InvalidSession(resumable: True)) -> "invalid session, resumable"
+    Ok(frame.InvalidSession(resumable: False)) -> "invalid session, gone"
+    Ok(frame.Hello(interval)) ->
       "hello " <> int.to_string(frame.heartbeat_interval_ms(interval))
-    frame.HeartbeatAck -> "heartbeat ack"
-    frame.UnknownOp(op:) -> "unknown op " <> int.to_string(op)
-    frame.Undecodable(reason:) -> "undecodable: " <> unreadable(reason)
+    Ok(frame.HeartbeatAck) -> "heartbeat ack"
+    Error(frame.UnknownOpcode(op:)) -> "unknown op " <> int.to_string(op)
+    Error(reason) -> "undecodable: " <> unreadable(reason)
   }
 }
 
 fn unreadable(reason: frame.Unreadable) -> String {
   case reason {
+    frame.UnknownOpcode(op: _) -> "unknown opcode"
     frame.BadEnvelope(errors: _) -> "bad envelope"
     frame.NotJson(error: _) -> "not JSON"
     frame.DispatchWithoutSequence -> "dispatch with no sequence number"
@@ -119,7 +120,7 @@ pub fn nothing_is_ever_fabricated_test() {
   list.each(frames(), fn(row) {
     let #(text, expected) = row
     let dispatched = case frame.parse(text) {
-      frame.Dispatch(..) -> True
+      Ok(frame.Dispatch(..)) -> True
       _ -> False
     }
     assert dispatched == string.starts_with(expected, "dispatch ")
@@ -127,7 +128,7 @@ pub fn nothing_is_ever_fabricated_test() {
 }
 
 pub fn dispatch_keeps_its_payload_test() {
-  let assert frame.Dispatch(seq:, name:, data:) =
+  let assert Ok(frame.Dispatch(seq:, name:, data:)) =
     frame.parse("{\"op\":0,\"s\":7,\"t\":\"NEW_THING\",\"d\":{\"a\":1}}")
   assert seq == 7
   assert name == "NEW_THING"
@@ -135,7 +136,7 @@ pub fn dispatch_keeps_its_payload_test() {
 }
 
 pub fn message_content_cannot_forge_an_opcode_test() {
-  let assert frame.Dispatch(seq:, name:, data:) =
+  let assert Ok(frame.Dispatch(seq:, name:, data:)) =
     frame.parse(
       "{\"op\":0,\"s\":1,\"t\":\"MESSAGE_CREATE\","
       <> "\"d\":{\"content\":\"\\\"op\\\":9\"}}",
@@ -148,9 +149,9 @@ pub fn message_content_cannot_forge_an_opcode_test() {
 
 pub fn unknown_keys_are_ignored_test() {
   assert frame.parse("{\"op\":11,\"_trace\":[\"x\"],\"future\":1}")
-    == frame.HeartbeatAck
+    == Ok(frame.HeartbeatAck)
   assert frame.parse("{\"op\":9,\"d\":true,\"why\":\"because\"}")
-    == frame.InvalidSession(resumable: True)
+    == Ok(frame.InvalidSession(resumable: True))
 }
 
 pub fn invalid_session_defaults_to_gone_test() {
@@ -159,10 +160,10 @@ pub fn invalid_session_defaults_to_gone_test() {
     "{\"op\":9,\"d\":0}", "{\"op\":9,\"d\":\"true\"}", "{\"op\":9,\"d\":{}}",
   ]
   list.each(table, fn(text) {
-    assert frame.parse(text) == frame.InvalidSession(resumable: False)
+    assert frame.parse(text) == Ok(frame.InvalidSession(resumable: False))
   })
   assert frame.parse("{\"op\":9,\"d\":true}")
-    == frame.InvalidSession(resumable: True)
+    == Ok(frame.InvalidSession(resumable: True))
 }
 
 pub fn heartbeat_interval_is_clamped_test() {
@@ -181,7 +182,7 @@ pub fn heartbeat_interval_is_clamped_test() {
   list.each(table, fn(row) {
     let #(literal, expected) = row
     let text = "{\"op\":10,\"d\":{\"heartbeat_interval\":" <> literal <> "}}"
-    let assert frame.Hello(interval) = frame.parse(text)
+    let assert Ok(frame.Hello(interval)) = frame.parse(text)
     assert frame.heartbeat_interval_ms(interval) == expected
   })
 }
@@ -190,11 +191,11 @@ pub fn heartbeat_interval_accepts_a_whole_float_test() {
   let whole = ["41250.0", "4.125e4"]
   list.each(whole, fn(literal) {
     let text = "{\"op\":10,\"d\":{\"heartbeat_interval\":" <> literal <> "}}"
-    let assert frame.Hello(interval) = frame.parse(text)
+    let assert Ok(frame.Hello(interval)) = frame.parse(text)
     assert frame.heartbeat_interval_ms(interval) == 41_250
   })
   assert frame.parse("{\"op\":10,\"d\":{\"heartbeat_interval\":1.5}}")
-    == frame.Undecodable(
+    == Error(
       frame.HelloIntervalUnreadable(errors: [
         decode.DecodeError("Int", "Float", ["heartbeat_interval"]),
       ]),
@@ -375,17 +376,17 @@ pub fn opcode_table_test() {
   list.each(table, fn(row) {
     let #(op, number) = row
     assert frame.opcode_to_int(op) == number
-    assert frame.opcode_from_int(number) == Some(op)
+    assert frame.opcode_from_int(number) == Ok(op)
   })
 
-  assert frame.opcode_from_int(5) == None
-  assert frame.opcode_from_int(12) == None
-  assert frame.opcode_from_int(-1) == None
+  assert frame.opcode_from_int(5) == Error(5)
+  assert frame.opcode_from_int(12) == Error(12)
+  assert frame.opcode_from_int(-1) == Error(-1)
 }
 
 pub fn an_unreadable_frame_says_why_test() {
   let why = fn(text) {
-    let assert frame.Undecodable(reason:) = frame.parse(text)
+    let assert Error(reason) = frame.parse(text)
     frame.describe_unreadable(reason)
   }
   assert why("") == "not JSON: the JSON stopped early"

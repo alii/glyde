@@ -49,7 +49,7 @@ pub fn transport_failure_resumes_test() {
 
 pub fn no_gateway_4006_test() {
   assert close.from_gateway(Some(4006)) == close.ReconnectResume
-  assert close.parse(4006) == close.UnknownCode(4006)
+  assert close.parse(4006) == Error(4006)
   assert close.describe(close.parse(4006)) == "unrecognised close code"
 }
 
@@ -95,7 +95,7 @@ pub fn fatal_codes_never_reconnect_test() {
 pub fn parse_marks_exactly_the_fatal_codes_unfixable_test() {
   list.each([4004, 4010, 4011, 4012, 4013, 4014], fn(code) {
     case close.parse(code) {
-      close.Unfixable(reason) -> {
+      Ok(close.Unfixable(reason)) -> {
         assert close.from_gateway(Some(code)) == close.Fatal(reason)
       }
       _ -> panic as "fatal close code did not parse as unfixable"

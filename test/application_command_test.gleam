@@ -13,6 +13,7 @@ import glyde/field.{Absent, Null, Present}
 import glyde/id
 import glyde/permissions
 import glyde/rest/body
+import glyde/unreadable
 
 fn parse(text: String) -> Result(command.ApplicationCommand, json.DecodeError) {
   json.parse(text, command.decoder())
@@ -25,8 +26,8 @@ fn parse_option(
     text,
     decode.then(command.option_decoder(), fn(found) {
       case found {
-        Some(value) -> decode.success(value)
-        None -> decode.failure(command.string_option("", ""), "modelled")
+        Ok(value) -> decode.success(value)
+        Error(..) -> decode.failure(command.string_option("", ""), "modelled")
       }
     }),
   )
@@ -177,8 +178,8 @@ pub fn options_nest_three_deep_test() {
     parse_option(
       "{\"type\":2,\"name\":\"permissions\",\"description\":\"g\",\"options\":[{\"type\":1,\"name\":\"user\",\"description\":\"s\",\"options\":[{\"type\":6,\"name\":\"who\",\"description\":\"o\",\"required\":true}]}]}",
     )
-  let assert command.SubCommandGroupKind(options: [sub]) = group.kind
-  let assert command.SubCommandKind(options: [leaf]) = sub.kind
+  let assert command.SubCommandGroupKind(options: [Ok(sub)]) = group.kind
+  let assert command.SubCommandKind(options: [Ok(leaf)]) = sub.kind
   assert leaf.kind == command.UserKind
   assert leaf.required == True
 }
@@ -250,12 +251,13 @@ pub fn number_option_bounds_stay_fractional_test() {
     )
 }
 
-pub fn an_unmodelled_option_type_is_filtered_test() {
+pub fn an_unmodelled_option_type_is_kept_test() {
   let assert Ok(found) =
     parse(
       "{\"id\":\"1\",\"application_id\":\"2\",\"name\":\"n\",\"description\":\"d\",\"options\":[{\"type\":42,\"name\":\"mystery\",\"description\":\"d\"},{\"type\":3,\"name\":\"kept\",\"description\":\"d\"}]}",
     )
-  let assert [kept] = found.options
+  let assert [Error(unreadable.Unreadable(type_: 42, ..)), Ok(kept)] =
+    found.options
   assert kept.name == "kept"
   assert kept.kind
     == command.StringKind(
@@ -326,6 +328,7 @@ pub fn required_options_are_encoded_first_test() {
       command.string_option(name: "third", description: "d"),
       required(command.integer_option(name: "count", description: "d")),
     ]
+    |> list.map(Ok)
     |> command.options_to_json
     |> json.to_string
 
@@ -405,16 +408,16 @@ pub fn decodes_a_full_command_test() {
   assert option.map(found.guild_id, id.to_string) == Some("41771983423143937")
   assert found.dm_permission == Some(False)
   assert found.nsfw == False
-  let assert [group] = found.options
+  let assert [Ok(group)] = found.options
   assert command.option_kind_type(group.kind) == command.SubCommandGroup
 }
 
-pub fn an_unmodelled_option_type_decodes_as_none_test() {
-  assert json.parse(
-      "{\"type\":42,\"name\":\"mystery\",\"description\":\"d\"}",
-      command.option_decoder(),
-    )
-    == Ok(None)
+pub fn an_unmodelled_option_type_is_sent_back_unchanged_test() {
+  let wire = "{\"type\":42,\"name\":\"mystery\",\"description\":\"d\"}"
+  let assert Ok(found) = json.parse(wire, command.option_decoder())
+  let sent = json.to_string(command.options_to_json([found]))
+  assert json.parse(sent, decode.dynamic)
+    == json.parse("[" <> wire <> "]", decode.dynamic)
 }
 
 pub fn a_command_without_its_required_ids_fails_test() {
@@ -747,9 +750,9 @@ pub fn an_attachment_option_can_filter_file_types_test() {
       description: "d",
       kind: command.AttachmentKind(file_types: ["image", ".pdf"]),
     )
-  let wire = json.to_string(command.options_to_json([option]))
+  let wire = json.to_string(command.options_to_json([Ok(option)]))
   assert string.contains(wire, "\"file_types\":[\"image\",\".pdf\"]")
-  let assert Ok([Some(back)]) =
+  let assert Ok([Ok(back)]) =
     json.parse(wire, decode.list(command.option_decoder()))
   assert back.kind == option.kind
 }

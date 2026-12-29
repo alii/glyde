@@ -13,15 +13,16 @@ import glyde/component.{
 }
 import glyde/emoji
 import glyde/id
+import glyde/unreadable.{Unreadable}
 
 fn modelled(
-  inner: decode.Decoder(option.Option(a)),
+  inner: decode.Decoder(unreadable.Readable(a)),
   zero: a,
 ) -> decode.Decoder(a) {
   decode.then(inner, fn(found) {
     case found {
-      Some(value) -> decode.success(value)
-      None -> decode.failure(zero, "modelled")
+      Ok(value) -> decode.success(value)
+      Error(..) -> decode.failure(zero, "modelled")
     }
   })
 }
@@ -89,16 +90,19 @@ pub fn premium_button_decodes_test() {
     )
 }
 
-pub fn malformed_button_is_dropped_from_its_row_test() {
-  let dropped = fn(text) {
-    json.parse(text, component.row_child_decoder()) == Ok(None)
-  }
+fn kept(text: String) -> Bool {
+  let assert Ok(Error(Unreadable(type_: 2, data:))) =
+    json.parse(text, component.row_child_decoder())
+  json.parse(json.to_string(data), decode.dynamic)
+  == json.parse(text, decode.dynamic)
+}
 
-  assert dropped("{\"type\":2,\"style\":5,\"custom_id\":\"x\"}")
-  assert dropped("{\"type\":2,\"style\":6}")
-  assert dropped("{\"type\":2,\"style\":1,\"label\":\"A\"}")
-  assert dropped("{\"type\":2,\"style\":1,\"custom_id\":\"x\"}")
-  assert dropped("{\"type\":2,\"style\":9,\"custom_id\":\"x\",\"label\":\"A\"}")
+pub fn malformed_button_is_kept_as_unreadable_test() {
+  assert kept("{\"type\":2,\"style\":5,\"custom_id\":\"x\"}")
+  assert kept("{\"type\":2,\"style\":6}")
+  assert kept("{\"type\":2,\"style\":1,\"label\":\"A\"}")
+  assert kept("{\"type\":2,\"style\":1,\"custom_id\":\"x\"}")
+  assert kept("{\"type\":2,\"style\":9,\"custom_id\":\"x\",\"label\":\"A\"}")
 }
 
 pub fn absent_button_style_defaults_to_secondary_test() {
@@ -146,7 +150,7 @@ pub fn action_row_nests_test() {
     )
   let assert ActionRow(
     id: None,
-    components: [Button(kind: first, ..), Button(kind: second, ..)],
+    components: [Ok(Button(kind: first, ..)), Ok(Button(kind: second, ..))],
   ) = value
   assert first
     == ActionButton(custom_id: "a", style: PrimaryButton, label: Text("A"))
@@ -154,21 +158,23 @@ pub fn action_row_nests_test() {
     == ActionButton(custom_id: "b", style: SecondaryButton, label: Text("B"))
 }
 
-pub fn a_nested_row_is_dropped_test() {
-  let assert Ok(ActionRow(components:, ..)) =
+pub fn a_nested_row_is_kept_as_unreadable_test() {
+  let assert Ok(ActionRow(components: [Error(Unreadable(type_: 1, ..))], ..)) =
     parse(
       "{\"type\":1,\"components\":[{\"type\":1,\"id\":2,\"components\":[]}]}",
     )
-  assert components == []
 }
 
-pub fn a_row_filters_unmodelled_children_test() {
+pub fn a_row_keeps_unmodelled_children_test() {
   let text =
     "{\"type\":1,\"components\":[{\"custom_id\":\"name\",\"label\":\"Name\","
     <> "\"style\":1,\"type\":4},"
     <> "{\"type\":2,\"style\":1,\"custom_id\":\"go\",\"label\":\"Go\"}]}"
-  let assert Ok(ActionRow(components: [kept], ..)) = parse(text)
-  let assert Button(kind: ActionButton(custom_id: "go", ..), ..) = kept
+  let assert Ok(ActionRow(
+    components: [Error(Unreadable(type_: 4, ..)), Ok(button)],
+    ..,
+  )) = parse(text)
+  let assert Button(kind: ActionButton(custom_id: "go", ..), ..) = button
 }
 
 pub fn string_select_decodes_test() {
@@ -252,21 +258,22 @@ pub fn unknown_channel_type_in_a_select_is_kept_test() {
     )
 }
 
-pub fn unknown_default_value_type_is_an_error_test() {
+pub fn unknown_default_value_type_makes_the_select_unreadable_test() {
   let assert Error(_) =
     parse_child(
       "{\"type\":5,\"custom_id\":\"c\",\"default_values\":[{\"id\":\"1\",\"type\":\"guild\"}]}",
     )
 }
 
-pub fn unmodelled_component_types_are_dropped_test() {
+pub fn unmodelled_component_types_keep_their_data_test() {
   let types = [2, 4, 11, 18, 23, 26, 28, 99]
   list.each(types, fn(wire) {
-    assert json.parse(
-        "{\"type\":" <> int.to_string(wire) <> ",\"content\":\"hi\"}",
-        component.decoder(),
-      )
-      == Ok(None)
+    let text = "{\"type\":" <> int.to_string(wire) <> ",\"content\":\"hi\"}"
+    let assert Ok(Error(Unreadable(type_:, data:))) =
+      json.parse(text, component.decoder())
+    assert type_ == wire
+    assert json.parse(json.to_string(data), decode.dynamic)
+      == json.parse(text, decode.dynamic)
   })
 }
 
@@ -391,14 +398,14 @@ pub fn rows_preserves_order_test() {
   ] = component.rows(buttons(7))
   let ids =
     list.map(list.flatten([first, second]), fn(value) {
-      let assert Button(kind: ActionButton(custom_id:, ..), ..) = value
+      let assert Ok(Button(kind: ActionButton(custom_id:, ..), ..)) = value
       custom_id
     })
   assert ids == ["1", "2", "3", "4", "5", "6", "7"]
 }
 
 pub fn rows_returns_rows_a_caller_can_append_to_test() {
-  let existing = ActionRow(id: Some(1), components: buttons(3))
+  let existing = ActionRow(id: Some(1), components: list.map(buttons(3), Ok))
   let mixed =
     list.flatten([
       component.rows(buttons(1)),
@@ -407,9 +414,9 @@ pub fn rows_returns_rows_a_caller_can_append_to_test() {
     ])
   assert mixed
     == [
-      ActionRow(id: None, components: buttons(1)),
+      ActionRow(id: None, components: list.map(buttons(1), Ok)),
       existing,
-      ActionRow(id: None, components: buttons(1)),
+      ActionRow(id: None, components: list.map(buttons(1), Ok)),
     ]
 }
 
@@ -462,7 +469,9 @@ pub fn channel_select_encodes_its_types_test() {
 }
 
 pub fn action_row_encodes_its_children_test() {
-  assert encode(ActionRow(id: None, components: [component.button("a", "A")]))
+  assert encode(
+      ActionRow(id: None, components: [Ok(component.button("a", "A"))]),
+    )
     == "{\"type\":1,\"components\":"
     <> "[{\"type\":2,\"style\":1,\"label\":\"A\",\"custom_id\":\"a\"}]}"
 }
@@ -547,12 +556,32 @@ pub fn received_media_keeps_its_size_and_sends_its_url_test() {
     == "{\"type\":12,\"id\":1,\"items\":[{\"media\":{\"url\":\"u\"}}]}"
 }
 
-pub fn a_container_drops_only_what_it_cannot_name_test() {
-  let assert Ok(component.Container(components:, ..)) =
+pub fn a_container_keeps_what_it_cannot_name_test() {
+  let assert Ok(component.Container(
+    components: [Error(Unreadable(type_: 99, ..)), Ok(text)],
+    ..,
+  )) =
     parse(
       "{\"type\":17,\"components\":[{\"type\":99},{\"type\":10,\"content\":\"a\"}]}",
     )
-  assert components == [component.text("a")]
+  assert text == component.text("a")
+}
+
+pub fn unknown_parts_are_sent_back_unchanged_test() {
+  list.each(
+    [
+      "{\"type\":17,\"components\":[{\"a\":[1,2.5,null,true],\"type\":99}]}",
+      "{\"type\":9,\"components\":[{\"type\":99}],\"accessory\":{\"type\":98}}",
+      "{\"type\":14,\"divider\":true,\"spacing\":3}",
+      "{\"type\":9,\"components\":[],\"accessory\":{\"type\":11,\"media\":{\"url\":\"u\"},\"size\":9}}",
+      "{\"type\":1,\"components\":[{\"type\":25,\"groups\":[{\"components\":[{\"style\":7,\"type\":26}]}]}]}",
+    ],
+    fn(wire) {
+      let assert Ok(value) = parse(wire)
+      assert json.parse(encode(value), decode.dynamic)
+        == json.parse(wire, decode.dynamic)
+    },
+  )
 }
 
 pub fn only_rows_of_buttons_and_selects_stay_off_v2_test() {
@@ -562,13 +591,17 @@ pub fn only_rows_of_buttons_and_selects_stay_off_v2_test() {
       component.select("b", UserSelect(default_users: [])),
     ])
   assert !component.needs_v2([])
-  assert !component.needs_v2(legacy)
-  assert component.needs_v2(list.append(legacy, [component.separator()]))
-  assert component.needs_v2(
+  assert !component.needs_v2(list.map(legacy, Ok))
+  assert component.needs_v2(list.map(
+    list.append(legacy, [component.separator()]),
+    Ok,
+  ))
+  assert component.needs_v2(list.map(
     component.rows([
       component.overflow_menu([
         component.menu_item("Kick", component.MenuAction("kick")),
       ]),
     ]),
-  )
+    Ok,
+  ))
 }

@@ -19,6 +19,7 @@ import glyde/rest.{type Call}
 import glyde/rest/body.{type Body}
 import glyde/rest/query
 import glyde/rest/seg
+import glyde/unreadable.{type Readable}
 import glyde/user
 import glyde/wire
 
@@ -49,7 +50,7 @@ pub type Message {
     message_reference: Option(MessageReference),
     referenced_message: Field(Message),
     thread: Option(channel.Channel),
-    components: List(component.Component),
+    components: List(Readable(component.Component)),
     sticker_items: List(StickerItem),
     position: Option(Int),
     actor: Option(user.User),
@@ -453,7 +454,7 @@ pub fn decoder() -> Decoder(Message) {
     decode.recursive(decoder),
   )
   use thread <- wire.opt_field("thread", channel.decoder())
-  use components <- wire.known_list_field("components", component.decoder())
+  use components <- wire.list_field("components", component.decoder())
   use sticker_items <- wire.list_field("sticker_items", sticker_item_decoder())
   use position <- wire.opt_field("position", wire.integer())
   use actor <- wire.opt_field("actor", user.decoder())
@@ -672,7 +673,7 @@ pub type Draft {
   Draft(
     content: Option(String),
     embeds: List(Embed),
-    components: List(component.Component),
+    components: List(Readable(component.Component)),
     sticker_ids: List(id.StickerId),
     files: List(File),
     allowed_mentions: Option(AllowedMentions),
@@ -744,7 +745,7 @@ pub fn attach(draft: Draft, file: File) -> Draft {
 }
 
 pub fn component(draft: Draft, component: component.Component) -> Draft {
-  Draft(..draft, components: list.append(draft.components, [component]))
+  Draft(..draft, components: list.append(draft.components, [Ok(component)]))
 }
 
 pub fn sticker(draft: Draft, sticker: id.StickerId) -> Draft {
@@ -830,7 +831,10 @@ fn create_fields(draft: Draft) -> List(#(String, Json)) {
     ),
     #(
       "components",
-      wire.put_list(wire.opt_list(draft.components), component.to_json),
+      wire.put_list(wire.opt_list(draft.components), unreadable.to_json(
+        _,
+        component.to_json,
+      )),
     ),
     #(
       "sticker_ids",
@@ -846,7 +850,7 @@ pub type Edit {
   Edit(
     content: Field(String),
     embeds: Field(List(Embed)),
-    components: Field(List(component.Component)),
+    components: Field(List(Readable(component.Component))),
     flags: Field(MessageFlags),
     allowed_mentions: AllowedMentions,
     attachments: EditAttachments,
@@ -862,6 +866,13 @@ pub fn new_edit(mentions: AllowedMentions) -> Edit {
     allowed_mentions: mentions,
     attachments: KeepAttachments,
   )
+}
+
+pub fn replace_components(
+  edit: Edit,
+  components: List(component.Component),
+) -> Edit {
+  Edit(..edit, components: Present(list.map(components, Ok)))
 }
 
 pub fn edit_body(edit: Edit) -> Body {
@@ -882,7 +893,10 @@ pub fn edit_entries(edit: Edit) -> List(#(String, Field(Json))) {
     #("embeds", wire.put_list(edit.embeds, embed.to_json)),
     #("flags", wire.put(edit_flags(edit), flags.to_json)),
     #("allowed_mentions", mention_policy(edit)),
-    #("components", wire.put_list(edit.components, component.to_json)),
+    #(
+      "components",
+      wire.put_list(edit.components, unreadable.to_json(_, component.to_json)),
+    ),
     #("attachments", attachment.attachments_field(edit.attachments)),
   ]
 }
@@ -917,7 +931,7 @@ pub fn bulk_delete_body(messages: List(id.MessageId)) -> Body {
 @internal
 pub fn flags_for(
   chosen: MessageFlags,
-  components: List(component.Component),
+  components: List(Readable(component.Component)),
 ) -> MessageFlags {
   case component.needs_v2(components) {
     True -> with_flag(chosen, IsComponentsV2)

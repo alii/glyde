@@ -24,6 +24,7 @@ import glyde/rest/body.{type Body}
 import glyde/rest/query
 import glyde/rest/seg
 import glyde/role
+import glyde/unreadable.{type Readable, type Unreadable}
 import glyde/user
 import glyde/webhook
 import glyde/wire
@@ -105,13 +106,14 @@ pub type InteractionData {
 
   ComponentData(
     custom_id: String,
-    submission: Result(ComponentSubmission, Int),
+    submission: Readable(ComponentSubmission),
     resolved: ResolvedData,
   )
 
   ModalData(
     custom_id: String,
-    answers: Dict(String, ModalAnswer),
+    answers: Dict(String, Readable(ModalAnswer)),
+    unreadable: List(Unreadable),
     resolved: ResolvedData,
   )
 
@@ -133,7 +135,7 @@ pub type ComponentSubmission {
   StringSelect(values: List(String))
   UserSelect(users: List(id.UserId))
   RoleSelect(roles: List(id.RoleId))
-  MentionableSelect(mentions: List(Mentionable))
+  MentionableSelect(mentions: List(Result(Mentionable, String)))
   ChannelSelect(channels: List(id.ChannelId))
   MenuItemPress
 }
@@ -320,7 +322,7 @@ pub fn target_message_id(data: InteractionData) -> Option(id.MessageId) {
 pub fn modal_answer(
   data: InteractionData,
   custom_id: String,
-) -> Option(ModalAnswer) {
+) -> Option(Readable(ModalAnswer)) {
   case data {
     ModalData(answers:, ..) -> option.from_result(dict.get(answers, custom_id))
     _ -> None
@@ -329,7 +331,7 @@ pub fn modal_answer(
 
 pub fn modal_text(data: InteractionData, custom_id: String) -> Option(String) {
   case modal_answer(data, custom_id) {
-    Some(TextAnswer(text)) -> Some(text)
+    Some(Ok(TextAnswer(text))) -> Some(text)
     _ -> None
   }
 }
@@ -550,11 +552,18 @@ fn component_data_decoder() -> Decoder(InteractionData) {
     resolved_decoder(),
     empty_resolved(),
   )
-  decode.success(ComponentData(
-    custom_id:,
-    submission: submission(component_type, values, resolved),
-    resolved:,
-  ))
+  use submission <- decode.map(
+    submission(component_type, values, resolved)
+    |> decode.success
+    |> unreadable.decoder,
+  )
+  ComponentData(custom_id:, submission:, resolved:)
+}
+
+type ModalEntry {
+  Answered(custom_id: String, answer: Readable(ModalAnswer))
+  Unanswerable
+  UnreadableEntry(Unreadable)
 }
 
 fn modal_data_decoder() -> Decoder(InteractionData) {
@@ -564,64 +573,104 @@ fn modal_data_decoder() -> Decoder(InteractionData) {
     resolved_decoder(),
     empty_resolved(),
   )
-  use answers <- wire.list_field("components", modal_entry_decoder(resolved))
+  use entries <- wire.list_field("components", modal_entry_decoder(resolved))
+  let #(answers, unreadable) =
+    list.fold(list.flatten(entries), #(dict.new(), []), fn(found, entry) {
+      let #(answers, unreadable) = found
+      case entry {
+        Answered(custom_id:, answer:) -> #(
+          dict.insert(answers, custom_id, answer),
+          unreadable,
+        )
+        Unanswerable -> found
+        UnreadableEntry(entry) -> #(answers, [entry, ..unreadable])
+      }
+    })
   decode.success(ModalData(
     custom_id:,
-    answers: dict.from_list(list.flatten(answers)),
+    answers:,
+    unreadable: list.reverse(unreadable),
     resolved:,
   ))
 }
 
-fn modal_entry_decoder(
-  resolved: ResolvedData,
-) -> Decoder(List(#(String, ModalAnswer))) {
+fn modal_entry_decoder(resolved: ResolvedData) -> Decoder(List(ModalEntry)) {
   use type_ <- decode.field("type", wire.integer())
   case component.component_type_from_int(type_) {
-    Ok(component.LabelType) -> {
-      use answer <- decode.field("component", modal_answer_decoder(resolved))
-      decode.success(option.values([answer]))
-    }
-    Ok(component.ActionRowType) -> {
-      use answers <- wire.known_list_field(
+    Ok(component.LabelType) ->
+      decode.at(["component"], modal_answer_decoder(resolved))
+      |> decode.map(list.wrap)
+    Ok(component.ActionRowType) ->
+      wire.list_field(
         "components",
         modal_answer_decoder(resolved),
+        decode.success,
       )
-      decode.success(answers)
+    Ok(component.TextDisplayType) -> decode.success([Unanswerable])
+    _ -> {
+      use entry <- decode.map(
+        decode.success(Error(type_)) |> unreadable.decoder,
+      )
+      case entry {
+        Ok(entry) -> [entry]
+        Error(entry) -> [UnreadableEntry(entry)]
+      }
     }
-    _ -> decode.success([])
   }
 }
 
-fn modal_answer_decoder(
+fn modal_answer_decoder(resolved: ResolvedData) -> Decoder(ModalEntry) {
+  use type_ <- decode.field("type", wire.integer())
+  use custom_id <- wire.opt_field("custom_id", decode.string)
+  use answer <- decode.map(
+    unreadable.decoder(case custom_id {
+      Some(custom_id) ->
+        answer_decoder(type_, resolved)
+        |> decode.map(fn(answer) { Ok(#(custom_id, answer)) })
+      None -> decode.success(Error(type_))
+    }),
+  )
+  case answer {
+    Ok(#(custom_id, answer)) -> Answered(custom_id:, answer:)
+    Error(entry) -> UnreadableEntry(entry)
+  }
+}
+
+fn readable_answer(
+  inner: fn() -> Decoder(Result(ModalAnswer, Int)),
+) -> Decoder(Readable(ModalAnswer)) {
+  unreadable.decoder(inner())
+}
+
+fn answer_decoder(
+  type_: Int,
   resolved: ResolvedData,
-) -> Decoder(Option(#(String, ModalAnswer))) {
-  use declared <- decode.field("type", wire.integer())
-  use custom_id <- wire.string_field("custom_id", "")
-  let type_ = component.component_type_from_int(declared)
-  use answer <- decode.map(case type_ {
+) -> Decoder(Readable(ModalAnswer)) {
+  use <- readable_answer
+  case component.component_type_from_int(type_) {
     Ok(component.TextInputType) -> {
       use value <- wire.string_field("value", "")
-      decode.success(Some(TextAnswer(value)))
+      decode.success(Ok(TextAnswer(value)))
     }
     Ok(component.FileUploadType) -> {
       use files <- wire.list_field("values", id.decoder())
-      decode.success(Some(FilesAnswer(files)))
+      decode.success(Ok(FilesAnswer(files)))
     }
     Ok(component.RadioGroupType) -> {
       use value <- wire.opt_field("value", decode.string)
-      decode.success(Some(RadioAnswer(value)))
+      decode.success(Ok(RadioAnswer(value)))
     }
     Ok(component.CheckboxGroupType) -> {
       use values <- wire.list_field("values", decode.string)
-      decode.success(Some(CheckboxesAnswer(values)))
+      decode.success(Ok(CheckboxesAnswer(values)))
     }
     Ok(component.CheckboxType) -> {
       use value <- wire.flag_field("value", False)
-      decode.success(Some(CheckboxAnswer(value)))
+      decode.success(Ok(CheckboxAnswer(value)))
     }
     Ok(component.ColorPickerType) -> {
       use value <- wire.opt_field("value", wire.integer())
-      decode.success(Some(ColorAnswer(value)))
+      decode.success(Ok(ColorAnswer(value)))
     }
     Ok(component.StringSelectType)
     | Ok(component.UserSelectType)
@@ -630,14 +679,11 @@ fn modal_answer_decoder(
     | Ok(component.ChannelSelectType) -> {
       use values <- wire.list_field("values", decode.string)
       decode.success(
-        submission(declared, values, resolved)
-        |> result.map(SelectAnswer)
-        |> option.from_result,
+        submission(type_, values, resolved) |> result.map(SelectAnswer),
       )
     }
-    _ -> decode.success(None)
-  })
-  option.map(answer, fn(answer) { #(custom_id, answer) })
+    _ -> decode.success(Error(type_))
+  }
 }
 
 fn submission(
@@ -654,11 +700,7 @@ fn submission(
       Ok(RoleSelect(roles: list.map(values, id.from_string)))
     Ok(component.MentionableSelectType) ->
       Ok(
-        MentionableSelect(
-          mentions: list.filter_map(values, fn(raw) {
-            option.to_result(mentionable(raw, resolved), Nil)
-          }),
-        ),
+        MentionableSelect(mentions: list.map(values, mentionable(_, resolved))),
       )
     Ok(component.ChannelSelectType) ->
       Ok(ChannelSelect(channels: list.map(values, id.from_string)))
@@ -667,15 +709,18 @@ fn submission(
   }
 }
 
-fn mentionable(raw: String, resolved: ResolvedData) -> Option(Mentionable) {
-  case
-    dict.has_key(resolved.roles, id.from_string(raw)),
+fn mentionable(
+  raw: String,
+  resolved: ResolvedData,
+) -> Result(Mentionable, String) {
+  let is_role = dict.has_key(resolved.roles, id.from_string(raw))
+  let is_user =
     dict.has_key(resolved.users, id.from_string(raw))
     || dict.has_key(resolved.members, id.from_string(raw))
-  {
-    True, _ -> Some(MentionedRole(id.from_string(raw)))
-    False, True -> Some(MentionedUser(id.from_string(raw)))
-    False, False -> None
+  case is_role, is_user {
+    True, True | True, False -> Ok(MentionedRole(id.from_string(raw)))
+    False, True -> Ok(MentionedUser(id.from_string(raw)))
+    False, False -> Error(raw)
   }
 }
 
@@ -883,7 +928,7 @@ pub fn mentionable_option(
       type_: Ok(application_command.MentionableOption),
       value: StringValue(raw),
       ..,
-    )) -> mentionable(raw, resolved)
+    )) -> option.from_result(mentionable(raw, resolved))
     _ -> None
   }
 }
@@ -962,7 +1007,7 @@ pub type MessageCallbackData {
     content: Option(String),
     tts: Bool,
     embeds: List(Embed),
-    components: List(component.Component),
+    components: List(Readable(component.Component)),
     files: List(attachment.File),
     allowed_mentions: Option(AllowedMentions),
     flags: message.MessageFlags,
@@ -1116,7 +1161,10 @@ fn message_data_entries(
     ),
     #(
       "components",
-      wire.put_list(wire.opt_list(data.components), component.to_json),
+      wire.put_list(wire.opt_list(data.components), unreadable.to_json(
+        _,
+        component.to_json,
+      )),
     ),
     #("attachments", attachment.new_attachments_field(data.files)),
   ]

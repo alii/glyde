@@ -130,7 +130,7 @@ pub fn the_unfixable_codes_are_the_fatal_codes_test() {
   let disagreements =
     int.range(from: 0, to: 65_536, with: 0, run: fn(acc, code) {
       let unfixable = case close.parse(code) {
-        Unfixable(_) -> True
+        Ok(Unfixable(_)) -> True
         _ -> False
       }
       case unfixable == is_fatal(code) {

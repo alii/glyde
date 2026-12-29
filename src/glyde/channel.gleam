@@ -170,14 +170,33 @@ pub fn without_flag(bits: ChannelFlags, flag: ChannelFlag) -> ChannelFlags {
 pub fn is_thread(type_: ChannelType) -> Bool {
   case type_ {
     AnnouncementThread | PublicThread | PrivateThread -> True
-    _ -> False
+    GuildText
+    | Dm
+    | GuildVoice
+    | GroupDm
+    | GuildCategory
+    | GuildAnnouncement
+    | GuildStageVoice
+    | GuildDirectory
+    | GuildForum
+    | GuildMedia -> False
   }
 }
 
 pub fn is_dm(type_: ChannelType) -> Bool {
   case type_ {
     Dm | GroupDm -> True
-    _ -> False
+    GuildText
+    | GuildVoice
+    | GuildCategory
+    | GuildAnnouncement
+    | AnnouncementThread
+    | PublicThread
+    | PrivateThread
+    | GuildStageVoice
+    | GuildDirectory
+    | GuildForum
+    | GuildMedia -> False
   }
 }
 
@@ -192,21 +211,41 @@ pub fn is_textable(type_: ChannelType) -> Bool {
     | AnnouncementThread
     | PublicThread
     | PrivateThread -> True
-    _ -> False
+    GuildCategory | GuildDirectory | GuildForum | GuildMedia -> False
   }
 }
 
 pub fn is_voice(type_: ChannelType) -> Bool {
   case type_ {
     GuildVoice | GuildStageVoice -> True
-    _ -> False
+    GuildText
+    | Dm
+    | GroupDm
+    | GuildCategory
+    | GuildAnnouncement
+    | AnnouncementThread
+    | PublicThread
+    | PrivateThread
+    | GuildDirectory
+    | GuildForum
+    | GuildMedia -> False
   }
 }
 
 pub fn is_thread_only(type_: ChannelType) -> Bool {
   case type_ {
     GuildForum | GuildMedia -> True
-    _ -> False
+    GuildText
+    | Dm
+    | GuildVoice
+    | GroupDm
+    | GuildCategory
+    | GuildAnnouncement
+    | AnnouncementThread
+    | PublicThread
+    | PrivateThread
+    | GuildStageVoice
+    | GuildDirectory -> False
   }
 }
 
