@@ -1,7 +1,7 @@
 import envoy
 import gleam/erlang/process
 import gleam/io
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/otp/static_supervisor as supervisor
 import glyde
 import glyde/api.{describe_failure}
@@ -17,15 +17,11 @@ pub fn main() -> Nil {
     glyde.new(state: Nil, token:, intents: intents.none())
     |> glyde.on_ready(fn(_state, api, ready) {
       io.println("logged in as " <> ready.me.user.username)
-      case ready.application {
-        Some(app) -> {
-          let hello =
-            command.new_chat_input(name: "hello", description: "say hello")
-          command.create_global_command(api, app.id, command.global(hello))
-          |> print_failure("could not register /hello")
-        }
-        _ -> Nil
-      }
+      let assert Some(app) = ready.application
+      let hello =
+        command.new_chat_input(name: "hello", description: "say hello")
+      command.create_global_command(api, app.id, command.global(hello))
+      |> print_failure("could not register /hello")
     })
     |> glyde.on_interaction(fn(_state, api, it) {
       case it.data {

@@ -135,7 +135,7 @@ pub type ComponentSubmission {
   StringSelect(values: List(String))
   UserSelect(users: List(id.UserId))
   RoleSelect(roles: List(id.RoleId))
-  MentionableSelect(mentions: List(Result(Mentionable, String)))
+  MentionableSelect(mentions: List(Mentionable))
   ChannelSelect(channels: List(id.ChannelId))
   MenuItemPress
 }
@@ -553,9 +553,7 @@ fn component_data_decoder() -> Decoder(InteractionData) {
     empty_resolved(),
   )
   use submission <- decode.map(
-    submission(component_type, values, resolved)
-    |> decode.success
-    |> unreadable.decoder,
+    submission_decoder(component_type, values, resolved) |> unreadable.decoder,
   )
   ComponentData(custom_id:, submission:, resolved:)
 }
@@ -678,34 +676,40 @@ fn answer_decoder(
     | Ok(component.MentionableSelectType)
     | Ok(component.ChannelSelectType) -> {
       use values <- wire.list_field("values", decode.string)
-      decode.success(
-        submission(type_, values, resolved) |> result.map(SelectAnswer),
-      )
+      submission_decoder(type_, values, resolved)
+      |> decode.map(result.map(_, SelectAnswer))
     }
     _ -> decode.success(Error(type_))
   }
 }
 
-fn submission(
+fn submission_decoder(
   component_type: Int,
   values: List(String),
   resolved: ResolvedData,
-) -> Result(ComponentSubmission, Int) {
+) -> Decoder(Result(ComponentSubmission, Int)) {
   case component.component_type_from_int(component_type) {
-    Ok(component.ButtonType) -> Ok(ButtonPress)
-    Ok(component.StringSelectType) -> Ok(StringSelect(values:))
+    Ok(component.ButtonType) -> decode.success(Ok(ButtonPress))
+    Ok(component.StringSelectType) -> decode.success(Ok(StringSelect(values:)))
     Ok(component.UserSelectType) ->
-      Ok(UserSelect(users: list.map(values, id.from_string)))
+      decode.success(Ok(UserSelect(users: list.map(values, id.from_string))))
     Ok(component.RoleSelectType) ->
-      Ok(RoleSelect(roles: list.map(values, id.from_string)))
+      decode.success(Ok(RoleSelect(roles: list.map(values, id.from_string))))
     Ok(component.MentionableSelectType) ->
-      Ok(
-        MentionableSelect(mentions: list.map(values, mentionable(_, resolved))),
-      )
+      case list.try_map(values, mentionable(_, resolved)) {
+        Ok(mentions) -> decode.success(Ok(MentionableSelect(mentions:)))
+        Error(raw) ->
+          decode.failure(
+            Error(component_type),
+            raw <> " to be a user or role in resolved",
+          )
+      }
     Ok(component.ChannelSelectType) ->
-      Ok(ChannelSelect(channels: list.map(values, id.from_string)))
-    Ok(component.MenuActionItemType) -> Ok(MenuItemPress)
-    _ -> Error(component_type)
+      decode.success(
+        Ok(ChannelSelect(channels: list.map(values, id.from_string))),
+      )
+    Ok(component.MenuActionItemType) -> decode.success(Ok(MenuItemPress))
+    _ -> decode.success(Error(component_type))
   }
 }
 

@@ -195,7 +195,7 @@ pub fn a_mentionable_select_splits_users_from_roles_test() {
   let assert Ok(picked) =
     json.parse(
       "{\"custom_id\":\"ping\",\"component_type\":7,"
-        <> "\"values\":[\"7\",\"8\",\"9\"],"
+        <> "\"values\":[\"7\",\"8\"],"
         <> "\"resolved\":{\"users\":{\"7\":{\"id\":\"7\"}},"
         <> "\"roles\":{\"8\":{\"id\":\"8\",\"permissions\":\"0\"}}}}",
       interaction.data_decoder(interaction.MessageComponentInteraction),
@@ -204,8 +204,8 @@ pub fn a_mentionable_select_splits_users_from_roles_test() {
   assert submission
     == Ok(
       interaction.MentionableSelect(mentions: [
-        Ok(interaction.MentionedUser(id.from_string("7"))),
-        Ok(interaction.MentionedRole(id.from_string("8"))),
+        interaction.MentionedUser(id.from_string("7")),
+        interaction.MentionedRole(id.from_string("8")),
       ]),
     )
 }
@@ -221,7 +221,7 @@ pub fn a_mentionable_only_in_members_is_a_user_test() {
   assert submission
     == Ok(
       interaction.MentionableSelect(mentions: [
-        Ok(interaction.MentionedUser(id.from_string("7"))),
+        interaction.MentionedUser(id.from_string("7")),
       ]),
     )
 }
@@ -287,13 +287,12 @@ pub fn unknown_form_parts_are_kept_test() {
   assert list.map(unreadable, fn(part) { part.type_ }) == [77, 88]
 }
 
-pub fn a_mentionable_nobody_named_keeps_its_id_test() {
-  let assert Ok(interaction.ComponentData(submission:, ..)) =
+pub fn a_mentionable_missing_from_resolved_is_an_error_test() {
+  let assert Error(json.UnableToDecode([_, ..])) =
     json.parse(
       "{\"component_type\":7,\"custom_id\":\"m\",\"values\":[\"9\"]}",
       interaction.data_decoder(interaction.MessageComponentInteraction),
     )
-  assert submission == Ok(interaction.MentionableSelect(mentions: [Error("9")]))
 }
 
 pub fn a_menu_item_press_decodes_test() {

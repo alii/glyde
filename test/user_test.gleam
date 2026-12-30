@@ -189,16 +189,15 @@ pub fn avatar_decoration_can_be_null_test() {
   assert account.avatar_decoration == None
 }
 
-pub fn a_decoration_of_the_wrong_shape_does_not_sink_the_user_test() {
+pub fn a_decoration_of_the_wrong_shape_is_an_error_test() {
   let shapes = [
     "{\"id\":\"1\",\"avatar_decoration_data\":{\"asset\":\"a\"}}",
     "{\"id\":\"1\",\"avatar_decoration_data\":{}}",
     "{\"id\":\"1\",\"avatar_decoration_data\":\"nope\"}",
   ]
   list.each(shapes, fn(body) {
-    let assert Ok(account) = parse(body)
-    assert account.avatar_decoration == None
-    assert id.to_string(account.id) == "1"
+    let assert Error(json.UnableToDecode([error, ..])) = parse(body)
+    let assert ["avatar_decoration_data", ..] = error.path
   })
 }
 

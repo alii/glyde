@@ -734,22 +734,16 @@ fn menu_item_decoder() -> Decoder(Readable(MenuItem)) {
   use description <- wire.opt_field("description", decode.string)
   use emoji <- wire.opt_field("emoji", emoji.decoder())
   use disabled <- wire.flag_field("disabled", False)
-  let kind = case style, custom_id, url {
-    1, Some(custom_id), _ -> Ok(MenuAction(custom_id:))
-    2, Some(custom_id), _ -> Ok(MenuDanger(custom_id:))
-    3, _, Some(url) -> Ok(MenuLink(url:))
-    _, _, _ -> Error(type_)
+  let item = MenuItem(id:, kind: _, label:, description:, emoji:, disabled:)
+  case style, custom_id, url {
+    1, Some(custom_id), _ -> decode.success(Ok(item(MenuAction(custom_id:))))
+    2, Some(custom_id), _ -> decode.success(Ok(item(MenuDanger(custom_id:))))
+    3, _, Some(url) -> decode.success(Ok(item(MenuLink(url:))))
+    1, None, _ | 2, None, _ ->
+      decode.failure(Error(type_), "a menu item with a custom_id")
+    3, _, None -> decode.failure(Error(type_), "a link menu item with a url")
+    _, _, _ -> decode.success(Error(type_))
   }
-  decode.success(
-    result.map(kind, MenuItem(
-      id:,
-      kind: _,
-      label:,
-      description:,
-      emoji:,
-      disabled:,
-    )),
-  )
 }
 
 pub fn row_child_decoder() -> Decoder(Readable(RowChild)) {
@@ -769,18 +763,38 @@ fn child_decoder() -> Decoder(Result(RowChild, Int)) {
       use url <- wire.opt_field("url", decode.string)
       use sku_id <- wire.opt_field("sku_id", id.decoder())
       let says = button_label(label, emoji)
-      let kind = case style, url, sku_id, custom_id, says {
-        5, Some(url), _, _, Ok(says) -> Ok(LinkButton(url:, label: says))
-        6, _, Some(sku_id), _, _ -> Ok(PremiumButton(sku_id:))
-        style, _, _, Some(custom_id), Ok(says) ->
-          button_style_from_int(style)
-          |> result.map(ActionButton(custom_id:, style: _, label: says))
-        _, _, _, _, _ -> Error(style)
+      let button = Button(id:, kind: _, disabled:)
+      case style, button_style_from_int(style) {
+        5, _ ->
+          case url, says {
+            Some(url), Ok(label) ->
+              decode.success(Ok(button(LinkButton(url:, label:))))
+            _, _ ->
+              decode.failure(
+                Error(type_),
+                "a link button with a url and a label or emoji",
+              )
+          }
+        6, _ ->
+          case sku_id {
+            Some(sku_id) -> decode.success(Ok(button(PremiumButton(sku_id:))))
+            None ->
+              decode.failure(Error(type_), "a premium button with a sku_id")
+          }
+        _, Ok(style) ->
+          case custom_id, says {
+            Some(custom_id), Ok(label) ->
+              decode.success(
+                Ok(button(ActionButton(custom_id:, style:, label:))),
+              )
+            _, _ ->
+              decode.failure(
+                Error(type_),
+                "a button with a custom_id and a label or emoji",
+              )
+          }
+        _, Error(_unknown) -> decode.success(Error(type_))
       }
-      decode.success(case kind {
-        Ok(kind) -> Ok(Button(id:, kind:, disabled:))
-        Error(..) -> Error(type_)
-      })
     }
 
     Ok(StringSelectType) as declared
@@ -818,53 +832,73 @@ fn select_menu_decoder(
   use min_values <- wire.opt_field("min_values", wire.integer())
   use max_values <- wire.opt_field("max_values", wire.integer())
   use disabled <- wire.flag_field("disabled", False)
-  let kind = case declared {
+  case result.all(default_values) {
+    Error(_unknown) -> decode.success(Error(type_))
+    Ok(defaults) ->
+      case select_kind(declared, options, channel_types, defaults) {
+        Ok(kind) ->
+          decode.success(
+            Ok(SelectMenu(
+              id:,
+              custom_id:,
+              kind:,
+              placeholder:,
+              min_values:,
+              max_values:,
+              disabled:,
+            )),
+          )
+        Error(Nil) ->
+          decode.failure(
+            Error(type_),
+            "a select whose default_values match its type",
+          )
+      }
+  }
+}
+
+fn select_kind(
+  declared: Result(ComponentType, Int),
+  options: List(SelectOption),
+  channel_types: List(Result(channel.ChannelType, Int)),
+  defaults: List(DefaultValue),
+) -> Result(SelectKind, Nil) {
+  case declared {
     Ok(StringSelectType) -> Ok(StringSelect(options:))
     Ok(UserSelectType) ->
-      list.try_map(default_values, fn(default) {
+      list.try_map(defaults, fn(default) {
         case default {
-          Ok(DefaultUser(id)) -> Ok(id)
-          _ -> Error(type_)
+          DefaultUser(id) -> Ok(id)
+          DefaultRole(_) | DefaultChannel(_) -> Error(Nil)
         }
       })
       |> result.map(UserSelect)
     Ok(RoleSelectType) ->
-      list.try_map(default_values, fn(default) {
+      list.try_map(defaults, fn(default) {
         case default {
-          Ok(DefaultRole(id)) -> Ok(id)
-          _ -> Error(type_)
+          DefaultRole(id) -> Ok(id)
+          DefaultUser(_) | DefaultChannel(_) -> Error(Nil)
         }
       })
       |> result.map(RoleSelect)
     Ok(MentionableSelectType) ->
-      list.try_map(default_values, fn(default) {
+      list.try_map(defaults, fn(default) {
         case default {
-          Ok(DefaultUser(id)) -> Ok(MentionUser(id))
-          Ok(DefaultRole(id)) -> Ok(MentionRole(id))
-          _ -> Error(type_)
+          DefaultUser(id) -> Ok(MentionUser(id))
+          DefaultRole(id) -> Ok(MentionRole(id))
+          DefaultChannel(_) -> Error(Nil)
         }
       })
       |> result.map(MentionableSelect)
     _ ->
-      list.try_map(default_values, fn(default) {
+      list.try_map(defaults, fn(default) {
         case default {
-          Ok(DefaultChannel(id)) -> Ok(id)
-          _ -> Error(type_)
+          DefaultChannel(id) -> Ok(id)
+          DefaultUser(_) | DefaultRole(_) -> Error(Nil)
         }
       })
       |> result.map(ChannelSelect(channel_types:, default_channels: _))
   }
-  decode.success(
-    result.map(kind, SelectMenu(
-      id:,
-      custom_id:,
-      kind: _,
-      placeholder:,
-      min_values:,
-      max_values:,
-      disabled:,
-    )),
-  )
 }
 
 pub fn select_option_decoder() -> Decoder(SelectOption) {

@@ -90,19 +90,40 @@ pub fn premium_button_decodes_test() {
     )
 }
 
-fn kept(text: String) -> Bool {
-  let assert Ok(Error(Unreadable(type_: 2, data:))) =
-    json.parse(text, component.row_child_decoder())
-  json.parse(json.to_string(data), decode.dynamic)
-  == json.parse(text, decode.dynamic)
+fn child_errors(text: String) -> Bool {
+  case json.parse(text, component.row_child_decoder()) {
+    Error(json.UnableToDecode([_, ..])) -> True
+    _ -> False
+  }
 }
 
-pub fn malformed_button_is_kept_as_unreadable_test() {
-  assert kept("{\"type\":2,\"style\":5,\"custom_id\":\"x\"}")
-  assert kept("{\"type\":2,\"style\":6}")
-  assert kept("{\"type\":2,\"style\":1,\"label\":\"A\"}")
-  assert kept("{\"type\":2,\"style\":1,\"custom_id\":\"x\"}")
-  assert kept("{\"type\":2,\"style\":9,\"custom_id\":\"x\",\"label\":\"A\"}")
+pub fn a_malformed_button_is_an_error_test() {
+  assert child_errors("{\"type\":2,\"style\":5,\"custom_id\":\"x\"}")
+  assert child_errors("{\"type\":2,\"style\":6}")
+  assert child_errors("{\"type\":2,\"style\":1,\"label\":\"A\"}")
+  assert child_errors("{\"type\":2,\"style\":1,\"custom_id\":\"x\"}")
+}
+
+pub fn a_new_button_style_is_kept_test() {
+  let text = "{\"type\":2,\"style\":9,\"custom_id\":\"x\",\"label\":\"A\"}"
+  let assert Ok(Error(Unreadable(type_: 2, data:))) =
+    json.parse(text, component.row_child_decoder())
+  assert json.parse(json.to_string(data), decode.dynamic)
+    == json.parse(text, decode.dynamic)
+}
+
+pub fn a_malformed_menu_item_is_an_error_test() {
+  let menu = fn(item) {
+    "{\"type\":25,\"groups\":[{\"components\":[" <> item <> "]}]}"
+  }
+  assert child_errors(menu("{\"type\":26,\"style\":1,\"label\":\"A\"}"))
+  assert child_errors(menu("{\"type\":26,\"style\":3,\"label\":\"A\"}"))
+}
+
+pub fn a_role_picked_in_a_user_select_is_an_error_test() {
+  assert child_errors(
+    "{\"type\":5,\"custom_id\":\"c\",\"default_values\":[{\"id\":\"1\",\"type\":\"role\"}]}",
+  )
 }
 
 pub fn absent_button_style_defaults_to_secondary_test() {
@@ -259,9 +280,10 @@ pub fn unknown_channel_type_in_a_select_is_kept_test() {
 }
 
 pub fn unknown_default_value_type_makes_the_select_unreadable_test() {
-  let assert Error(_) =
-    parse_child(
+  let assert Ok(Error(Unreadable(type_: 5, ..))) =
+    json.parse(
       "{\"type\":5,\"custom_id\":\"c\",\"default_values\":[{\"id\":\"1\",\"type\":\"guild\"}]}",
+      component.row_child_decoder(),
     )
 }
 

@@ -90,11 +90,15 @@ pub fn partial_application_decoder() -> Decoder(PartialApplication) {
 }
 
 fn shard_decoder() -> Decoder(Sharding) {
-  use index <- decode.field(0, wire.integer())
-  use count <- decode.field(1, wire.integer())
-  case identify.sharding(index:, count:) {
-    Ok(sharding) -> decode.success(sharding)
-    Error(..) ->
-      decode.failure(identify.unsharded(), "a shard inside its fleet")
+  use values <- decode.then(decode.list(wire.integer()))
+  let wrong = decode.failure(identify.unsharded(), "[index, count]")
+  case values {
+    [index, count] ->
+      case identify.sharding(index:, count:) {
+        Ok(sharding) -> decode.success(sharding)
+        Error(identify.EmptyFleet(..)) | Error(identify.IndexOutOfRange(..)) ->
+          wrong
+      }
+    _ -> wrong
   }
 }

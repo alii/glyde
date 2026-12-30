@@ -159,9 +159,13 @@ doesn't reach your interaction handlers, because glyde can't tell how to read
 its data. It arrives in `on_event` as `Raw`, and `on_status` hears why.
 
 Parts of a message layout, options of a command and answers to a form work the
-same way. A part glyde can't read is an `Error` holding `Unreadable`, with its
+same way. A new kind of part is an `Error` holding `Unreadable`, with its
 type number and the JSON Discord sent. If you send the message or command back,
 that part goes back unchanged.
+
+`Error` is only for things that are new to glyde. If Discord sends something
+broken, like a button with no `custom_id`, the whole event can't be read. It
+arrives in `on_event` as `Raw`, and `on_status` hears why.
 
 The functions that build layouts and options take plain values, so you only
 write `Ok` yourself when you fill in a record by hand. To change the layout of

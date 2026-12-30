@@ -38,36 +38,39 @@ pub fn ready_reads_past_the_undocumented_keys_test() {
   assert flags.to_int(application.flags) == 8
 }
 
-pub fn ready_is_lenient_where_it_can_afford_to_be_test() {
-  let sparse =
-    "{\"user\":{\"id\":\"70\"},\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://x.discord.gg\",\"application\":\"nope\"}"
-  let assert event.ReadyEvent(ready) = decoded("READY", sparse)
-
+pub fn a_sparse_ready_decodes_test() {
+  let assert event.ReadyEvent(ready) =
+    decoded(
+      "READY",
+      "{\"user\":{\"id\":\"70\"},\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://x.discord.gg\"}",
+    )
   assert ready.shard == None
   assert ready.application == None
   assert ready.guilds == []
   assert ready.version == 0
 }
 
-pub fn ready_refuses_an_application_without_flags_test() {
-  let no_flags =
-    "{\"user\":{\"id\":\"70\"},\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://x.discord.gg\",\"application\":{\"id\":\"90\"}}"
-  let assert event.ReadyEvent(ready) = decoded("READY", no_flags)
-  assert ready.application == None
-}
-
-pub fn ready_refuses_a_shard_array_of_the_wrong_length_test() {
-  let odd =
-    "{\"user\":{\"id\":\"70\"},\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://x.discord.gg\",\"shard\":[0,3,9]}"
-  let assert event.ReadyEvent(ready) = decoded("READY", odd)
-  assert ready.shard == None
-}
-
-pub fn ready_refuses_a_shard_out_of_its_fleet_test() {
-  let outside =
-    "{\"user\":{\"id\":\"70\"},\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://x.discord.gg\",\"shard\":[2,2]}"
-  let assert event.ReadyEvent(ready) = decoded("READY", outside)
-  assert ready.shard == None
+pub fn a_malformed_ready_field_is_an_error_test() {
+  let fields = [
+    #("application", "\"nope\""),
+    #("application", "{\"id\":\"90\"}"),
+    #("shard", "[0,3,9]"),
+    #("shard", "[2,2]"),
+  ]
+  list.each(fields, fn(field) {
+    let #(name, value) = field
+    let body =
+      "{\"user\":{\"id\":\"70\"},\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://x.discord.gg\",\""
+      <> name
+      <> "\":"
+      <> value
+      <> "}"
+    let assert Ok(data) = json.parse(body, decode.dynamic)
+    let assert event.Malformed(errors: [error, ..]) =
+      event.dispatch("READY", data).outcome
+    let assert [found, ..] = error.path
+    assert found == name
+  })
 }
 
 pub fn ready_needs_a_session_test() {
